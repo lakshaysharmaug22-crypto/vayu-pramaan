@@ -52,7 +52,7 @@ def run(mode: str = "daily", synthetic: bool = False, commit_ledger: bool = True
                 gap_from = (pd.Timestamp(df.ts.max()).date() + timedelta(days=1)) if len(df) else None
             if gap_from and gap_from < today - timedelta(days=10):
                 with R.step("ingest", "station AQI · OpenAQ archive (gap after CPCB export)") as r:
-                    df = ingest.aqi_openaq(r, gap_from, today - timedelta(days=1), "openaq_gap")
+                    df = ingest.aqi_openaq(r, ingest.openaq_jobs(gap_from, today - timedelta(days=1)), "openaq_gap")
                     r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "ts")
             with R.step("ingest", "weather · Open-Meteo archive") as r:
                 df = ingest.weather_history(r, C.HISTORY_START, str(today - timedelta(days=2)))
@@ -61,6 +61,13 @@ def run(mode: str = "daily", synthetic: bool = False, commit_ledger: bool = True
                 df = ingest.cams_history(r, str(today - timedelta(days=1))); r.rows_out = len(df)
                 r.freshness = ingest.latest_ts(df, "ts")
         if not synthetic:  # daily feeds (also run after a history backfill)
+            with R.step("ingest", "official AQI · CPCB daily bulletin") as r:
+                df = ingest.cpcb_official(r); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "date")
+            with R.step("ingest", "weather · Open-Meteo archive (gap fill)") as r:
+                try:
+                    df = ingest.weather_gap(r); r.rows_out = len(df)
+                except Exception as e:  # nice to have: the forecast feed below still covers recent days
+                    r.checks.append(Check("archive reachable", False, str(e)[:200], "warn"))
             with R.step("ingest", "fires · FIRMS live 7-day") as r:
                 df = ingest.live_or_recent(r, ingest.fires_live, "fires", "live"); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "date")
             with R.step("ingest", "station AQI · OpenAQ recent") as r:
@@ -79,12 +86,14 @@ def run(mode: str = "daily", synthetic: bool = False, commit_ledger: bool = True
         counts = warehouse.load_raw(con, r)
         r.checks = [Check(f"{t} not empty", n > 0, f"rows={n}", "error" if t in ("raw_aqi",) else "warn")
                     for t, n in counts.items()]
-    for t in ("raw_aqi", "raw_fires", "raw_weather", "raw_cams"):
+    for t in ("raw_official", "raw_aqi", "raw_fires", "raw_weather", "raw_cams"):
         with R.step("validate", f"contracts · {t}") as r:
             r.checks = warehouse.run_contracts(con, t)
-            col = {"raw_fires": "date"}.get(t, "ts")
-            r.checks.append(warehouse.freshness_check(con, t, col, 3 if mode == "daily" else 10_000))
+            col = {"raw_fires": "date", "raw_official": "date"}.get(t, "ts")
+            r.checks.append(warehouse.freshness_check(con, t, col, (4 if t == "raw_aqi" else 3) if mode == "daily" else 10_000))
             r.rows_in = counts.get(t)
+            latest = warehouse.scalar(con, f"select least(max({col})::date, current_date) from {t}")
+            r.freshness = str(latest) if latest else None
 
     if R.failed:
         return _halt(R, "validate")

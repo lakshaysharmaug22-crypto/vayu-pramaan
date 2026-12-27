@@ -1,5 +1,6 @@
-"""Stage 1 · Ingest. Four sources, all key-free, each normalised to one parquet schema.
+"""Stage 1 · Ingest. Five sources, all key-free, each normalised to one parquet schema.
 
+  official  CPCB daily AQI bulletin: Delhi's published 24-hour AQI at 4 PM
   fires     NASA FIRMS VIIRS detections over Punjab + Haryana
   aqi       CPCB station PM2.5/PM10 (OpenCity CSV exports, OpenAQ open archive for recent days)
   weather   Open-Meteo hourly weather at Delhi and upwind (Ludhiana)
@@ -13,13 +14,14 @@ Normalised schemas (parquet under data/raw/<source>/):
 """
 from __future__ import annotations
 
+import base64
 import gzip
 import io
 import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -188,10 +190,92 @@ def _fires_manual(y: int) -> pd.DataFrame | None:
     return _normalise_fires(pd.concat(pd.read_csv(f) for f in files), "manual")
 
 
+# ---- official city AQI (CPCB daily bulletin) ----
+CPCB_FILES = "https://cpcb.gov.in/backend/api/public-files?code={code}"  # code = base64 of the storage path
+BANDS = [(50, "Good"), (100, "Satisfactory"), (200, "Moderate"), (300, "Poor"), (400, "Very Poor"), (500, "Severe")]
+POLLUTANT = re.compile(r"\b(?:PM\s*2\.5|PM\s*10|NO\s*2|SO\s*2|NH\s*3|O\s*3|Ozone|CO|Pb)\b", re.I)
+
+
+def parse_bulletin(text: str, day: date) -> dict | None:
+    """Delhi's row from one bulletin's text. None unless the bulletin is for `day` and the figure
+    agrees with the category printed beside it, so a misread layout never becomes an observation."""
+    t = re.sub(r"\s+", " ", text)
+    titles = re.findall(r"Index on ([A-Za-z]{3,9})\s*(\d{1,2})\s*,\s*(\d{4})", t)
+    if not titles or any((m[:3].title(), int(d), int(y)) != (day.strftime("%b"), day.day, day.year) for m, d, y in titles):
+        return None
+    for m in re.finditer(r"\b\d{1,3} Delhi\b(.{0,90}?)\b(\d{1,3}) ?/ ?(\d{1,3})\b(.{0,60})", t):
+        between, tail = m.group(1), m.group(4)
+        nums = re.findall(r"\b\d{1,3}\b", POLLUTANT.sub(" ", between))
+        if len(nums) != 1:
+            continue
+        aqi, n, total = int(nums[0]), int(m.group(2)), int(m.group(3))
+        want = next((b for hi, b in BANDS if aqi <= hi), None)
+        # Older layouts print the category before the figure, newer ones after the station count.
+        seen = re.findall(r"Very Poor|Good|Satisfactory|Moderate|Poor|Severe", between) or \
+            re.findall(r"Very Poor|Good|Satisfactory|Moderate|Poor|Severe", tail)[:1]
+        if want and seen == [want] and 0 < n <= total:
+            return {"aqi": aqi, "stations": n, "stations_total": total}
+    return None
+
+
+def _bulletin(day: date) -> dict:
+    from pypdf import PdfReader
+    code = base64.b64encode(f"daily_aqi_bulletin/AQI_Bulletin_{day:%Y%m%d}.pdf".encode()).decode()
+    row = {"date": day, "aqi": None, "stations": None, "stations_total": None, "status": "ok"}
+    try:
+        r = SESSION.get(CPCB_FILES.format(code=code), timeout=45)
+    except requests.RequestException as e:
+        return row | {"status": f"unreachable: {type(e).__name__}"}
+    if r.status_code in (403, 404):
+        return row | {"status": "not published"}
+    if r.status_code != 200 or not r.content.startswith(b"%PDF"):
+        return row | {"status": f"unreachable: HTTP {r.status_code}, not a PDF"}
+    try:
+        got = parse_bulletin("\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(r.content)).pages), day)
+    except Exception as e:  # damaged PDF
+        return row | {"status": f"unreadable: {type(e).__name__}"}
+    return row | got if got else row | {"status": "unreadable: Delhi row not found"}
+
+
+def cpcb_official(res, budget_s: int = 600) -> pd.DataFrame:
+    """Every missing bulletin since OFFICIAL_START, newest first. Days already read are never refetched,
+    so a normal run fetches one file and an outage heals itself on the next run."""
+    path = _out("official") / "delhi.parquet"
+    old = pd.read_parquet(path) if path.exists() else pd.DataFrame(columns=["date", "aqi", "stations", "stations_total", "status"])
+    today = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
+    dates = pd.to_datetime(old["date"]).dt.date
+    settled = set(dates[old["aqi"].notna() | ((dates < today - timedelta(days=14)) & ~old["status"].astype(str).str.startswith("unreachable"))])
+    start = date.fromisoformat(C.OFFICIAL_START)
+    todo = [d for k in range(1, (today - start).days + 1) if (d := today - timedelta(days=k)) not in settled]
+    t0, rows = time.monotonic(), []
+    with ThreadPoolExecutor(3) as ex:  # small and steady: this is a government server
+        for i in range(0, len(todo), 6):
+            batch = list(ex.map(_bulletin, todo[i:i + 6]))
+            rows += [r for r in batch if not r["status"].startswith("unreachable")]
+            if time.monotonic() - t0 > budget_s or all(r["status"].startswith("unreachable") for r in batch):
+                res.notes += f"stopped after {i + len(batch)} of {len(todo)} files: {batch[-1]['status']}. "
+                break
+    new = pd.DataFrame(rows, columns=["date", "aqi", "stations", "stations_total", "status"])
+    df = pd.concat([old[~dates.isin(set(new["date"]))], new], ignore_index=True) if len(new) else old
+    df["date"] = pd.to_datetime(df["date"])
+    for c in ("aqi", "stations", "stations_total"):
+        df[c] = pd.to_numeric(df[c]).astype("float64")
+    df["status"] = df["status"].astype("string")
+    df = df.sort_values("date").reset_index(drop=True)
+    if len(new):
+        df.to_parquet(path, index=False)
+    good = df[df.aqi.notna()]
+    last = good["date"].max().date() if len(good) else None
+    res.checks.append(Check("official AQI within 2 days", last is not None and (today - last).days <= 2, f"latest {last}", "warn"))
+    res.notes += f"{len(good)} days read, {len(new)} new. "
+    return good
+
+
 # ---- station AQI ----
 OPENAQ_ARCHIVE = "https://openaq-data-archive.s3.amazonaws.com/records/csv.gz/locationid={lid}/year={y}/month={m:02d}/location-{lid}-{y}{m:02d}{d:02d}.csv.gz"
 # OpenAQ location ids for Delhi CPCB/DPCC stations. Find more on explore.openaq.org (search "Delhi").
-OPENAQ_DELHI = {235: "Anand Vihar"}
+OPENAQ_DELHI = {235: "Anand Vihar", 17: "RK Puram", 50: "Punjabi Bagh", 6931: "Dwarka Sector 8"}
+DELHI_BOX = {"south": 28.40, "north": 28.90, "west": 76.83, "east": 77.35}
 
 
 def _pick(cols: list[str], *patterns: str) -> str | None:
@@ -261,10 +345,12 @@ def _parse_long(df: pd.DataFrame, station: str, res) -> pd.DataFrame | None:
     if not tcol or not p25:
         res.notes += f"skipped {station}: no time/PM2.5 columns. "
         return None
-    ts = pd.to_datetime(df[tcol], errors="coerce", utc=True)
+    # The clock printed in these files is Indian time, whatever zone suffix it carries.
+    clock = df[tcol].astype(str).str.replace(r"(?<=\d:\d\d)(\.\d+)?\s*(Z|[+-]\d\d:?\d\d)$", "", regex=True)
+    ts = pd.to_datetime(clock, errors="coerce")
     if ts.notna().mean() < .5:
-        ts = pd.to_datetime(df[tcol], errors="coerce", dayfirst=True).dt.tz_localize("Asia/Kolkata")
-    out = pd.DataFrame({"station": station, "ts": ts.dt.tz_convert("Asia/Kolkata").dt.tz_localize(None),
+        ts = pd.to_datetime(clock, errors="coerce", dayfirst=True)
+    out = pd.DataFrame({"station": station, "ts": ts,
                         "pm25": pd.to_numeric(df[p25], errors="coerce"),
                         "pm10": pd.to_numeric(df[p10], errors="coerce") if p10 else np.nan, "aqi": np.nan})
     out = out.dropna(subset=["ts"])
@@ -302,30 +388,41 @@ def aqi_opencity(res) -> pd.DataFrame:
 
 
 def aqi_openaq_recent(res, days: int = 10) -> pd.DataFrame:
-    """Recent days from the OpenAQ open archive (no key). Used for live grading."""
-    return aqi_openaq(res, date.today() - timedelta(days=days), date.today() - timedelta(days=1),
-                      f"openaq_recent_{date.today():%Y%m%d}")
+    """The last `days` days from the OpenAQ open archive (no key), plus any older day in the last 90
+    that a station is still missing, so a gap in the runs doesn't stay a gap in the data."""
+    today = date.today()
+    have = set()
+    for p in _out("aqi").glob("openaq_*.parquet"):
+        d = pd.read_parquet(p, columns=["station", "ts"])
+        have |= set(zip(d.station, d.ts.dt.date))
+    jobs = [(lid, today - timedelta(days=k)) for lid, st in OPENAQ_DELHI.items() for k in range(1, 91)
+            if k <= days or (st, today - timedelta(days=k)) not in have]
+    return aqi_openaq(res, jobs, f"openaq_recent_{today:%Y%m%d}")
 
 
-def aqi_openaq(res, start: date, end: date, name: str) -> pd.DataFrame:
-    """Daily files from the OpenAQ open archive (no key) for every Delhi location, start..end inclusive.
-    History mode uses it to fill the gap between the last CPCB station export and today."""
-    n = (end - start).days + 1
-    jobs = [(lid, start + timedelta(days=k)) for lid in OPENAQ_DELHI for k in range(max(n, 0))]
+def openaq_jobs(start: date, end: date) -> list[tuple[int, date]]:
+    return [(lid, start + timedelta(days=k)) for lid in OPENAQ_DELHI for k in range(max((end - start).days + 1, 0))]
+
+
+def aqi_openaq(res, jobs: list[tuple[int, date]], name: str) -> pd.DataFrame:
+    """Daily station files from the OpenAQ open archive (no key). History mode uses it to fill the gap
+    between the last CPCB station export and today."""
 
     def one(job):
         lid, d = job
         url = OPENAQ_ARCHIVE.format(lid=lid, y=d.year, m=d.month, d=d.day)
         try:
             raw = gzip.decompress(_get(url, tries=2).content)
-            return pd.read_csv(io.BytesIO(raw)).assign(location_id=lid)
+            f = pd.read_csv(io.BytesIO(raw)).assign(location_id=lid)
+            b = DELHI_BOX  # an id that points somewhere else is dropped, not trusted
+            return f[f.lat.between(b["south"], b["north"]) & f.lon.between(b["west"], b["east"])]
         except Exception:
             return None
 
     with ThreadPoolExecutor(8) as ex:
         frames = [f for f in ex.map(one, jobs) if f is not None]
     if not frames:
-        raise RuntimeError(f"no OpenAQ archive files found for {start}..{end} (archive may lag 1-2 days)")
+        raise RuntimeError(f"no OpenAQ archive files found for {name} (archive may lag 1-4 days)")
     res.checks.append(Check("OpenAQ daily files found", True, f"{len(frames)}/{len(jobs)}", "warn"))
     raw = pd.concat(frames, ignore_index=True)
     raw = raw[raw["parameter"].isin(["pm25", "pm10"])]
@@ -387,6 +484,29 @@ def weather_history(res, start: str, end: str) -> pd.DataFrame:
             df.to_parquet(target, index=False)
             frames.append(df)
     return pd.concat(frames, ignore_index=True)
+
+
+def weather_gap(res) -> pd.DataFrame:
+    """Forecast snapshots only cover days the pipeline ran. When the archive file is more than ten days
+    behind, refetch its year so missed days get real weather."""
+    today, frames = date.today(), []
+    for y in sorted({(today - timedelta(days=10)).year, today.year}):
+        end = min(date(y, 12, 31), today - timedelta(days=2))
+        if end < date(y, 1, 1):
+            continue
+        for site, (lat, lon) in WEATHER_SITES.items():
+            target = _out("weather") / f"hist_{site}_{y}.parquet"
+            last = pd.read_parquet(target, columns=["ts"]).ts.max().date() if target.exists() else date(y, 1, 1)
+            if target.exists() and (end - last).days < 10 and not (y < today.year and last < end):
+                continue
+            df = _tidy_weather(_om_hourly("https://archive-api.open-meteo.com/v1/archive", lat, lon, W_VARS,
+                                          start_date=f"{y}-01-01", end_date=str(end)), site)
+            df = df[df.temp.notna()]  # the newest hours can still be empty
+            if len(df):
+                df.to_parquet(target, index=False)
+                frames.append(df)
+    res.notes += "archive refreshed. " if frames else "no gap. "
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=["site", "ts"])
 
 
 def weather_forecast(res) -> pd.DataFrame:

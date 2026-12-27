@@ -19,9 +19,9 @@ import requests
 from . import config as C
 
 VIEWS = {
-    "v_aqi_daily": "date, aqi (CPCB city AQI), pm25, pm10, band, grap, n_stations",
+    "v_aqi_daily": "date, aqi (CPCB city AQI), pm25, pm10, band, grap, n_stations, source (cpcb_bulletin, stations or estimate)",
     "v_station_daily": "station, date, pm25, pm10, hours, aqi",
-    "v_fires_upwind": "date, fires (VIIRS detections Punjab+Haryana), fires_punjab, fires_haryana, frp_sum",
+    "v_fires_upwind": "date, fires (VIIRS detections Punjab+Haryana, null when there is no data), fires_punjab, fires_haryana, frp_sum",
     "v_wind_daily": "date, wind_speed (m/s, Delhi), wind_dir (deg), nw_frac (share of hours with NW wind, Delhi), "
                     "nw_frac_upwind (Ludhiana), blh (boundary layer m), blh_min, temp, rh, precip",
     "v_cams_daily": "date, aqi_equiv (CAMS model AQI), pm25, pm10",

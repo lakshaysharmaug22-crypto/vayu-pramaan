@@ -15,7 +15,7 @@ const n0 = x => x == null ? "–" : Math.round(x).toLocaleString("en-IN");
 const d8 = s => s ? new Date(String(s).slice(0, 10) + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "–";
 const dY = s => s ? new Date(String(s).slice(0, 10) + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "–";
 const FEAT = {
-  aqi_0: "AQI on issue day", aqi_1: "AQI day before", aqi_ma3: "3-day AQI average", aqi_ma7: "7-day AQI average", pm25_0: "PM2.5 on issue day",
+  aqi_0: "AQI on issue day", aqi_1: "AQI day before", aqi_ma3: "3-day AQI average", aqi_ma7: "7-day AQI average",
   fires_0: "Upwind fires today", fires_1: "Upwind fires yesterday", fires_2: "Upwind fires 2 days ago", fires_sum3: "Fires, 3-day total",
   fires_trend: "Fire trend", punjab_share_0: "Punjab share of fires", frp_0: "Fire radiative power", nw_frac_0: "Northwest wind share (Delhi)",
   nw_frac_upwind_0: "Northwest wind share (Punjab)", wind_speed_0: "Wind speed", blh_0: "Mixing height", blh_min_0: "Night mixing height",
@@ -140,7 +140,7 @@ function hero() {
   $("#hero").innerHTML = `
     <div class="eyebrow" style="color:var(--ds)">Forecast · issued ${dY(o.issued_on || t.issue_date)}</div>
     <h1>${d8(t.target_date)}: AQI <span class="aqi num">${n0(t.p50)}</span><br><span style="font-size:.62em;color:var(--band)">${b[1]}</span></h1>
-    <p class="sub">80% range <b class="num">${n0(t.p10)}–${n0(t.p90)}</b>. ${pct(t.p_severe)} chance of a severe day (AQI above 400). Committed to the public ledger before the day happens. <span class="dim">Built on station data to ${d8(t.issue_date)}: the open archive runs ${Math.max(0, Math.round((new Date(o.issued_on || t.issue_date) - new Date(t.issue_date)) / 864e5))} day(s) behind, so this is a ${t.horizon_h}-hour lead.</span></p>
+    <p class="sub">80% range <b class="num">${n0(t.p10)}–${n0(t.p90)}</b>. ${pct(t.p_severe)} chance of a severe day (AQI above 400). Committed to the public ledger before the day happens. <span class="dim">Built on ${o.latest?.date === String(t.issue_date).slice(0, 10) ? aqiSource(o.latest) : "station data"} for ${d8(t.issue_date)}, a ${t.horizon_h}-hour lead.${lead(t.horizon_h).mae ? ` Past forecasts this far ahead missed by ${n0(lead(t.horizon_h).mae)} AQI points on average.` : ""}</span></p>
     <div class="chips">
       ${f.slice(1).map(x => { const bb = band(x.p50); return `<span class="chip" style="color:var(${bb[2]})"><i></i><span style="color:var(--text)">${d8(x.target_date)} · ${n0(x.p50)}</span></span>`; }).join("")}
       <span class="chip" style="color:${call?.act ? "var(--vpoor)" : "var(--qa)"}"><i></i><span style="color:var(--text)">GRAP: ${esc(call?.stage || "Hold")}</span></span>
@@ -161,17 +161,25 @@ function hero() {
   kpis();
 }
 
+/* Say where an AQI figure comes from, and never call an estimate a reading. */
+function aqiSource(r) {
+  if (!r) return "station data";
+  if (r.source === "cpcb_bulletin") return `CPCB's official AQI (${r.n_stations} stations, 4 PM)`;
+  return r.proxy ? `an estimate from ${r.n_stations} station${r.n_stations === 1 ? "" : "s"}` : `${r.n_stations} CPCB stations`;
+}
+const lead = h => (D.backtest?.metrics?.by_horizon || []).find(r => r.horizon_h === h) || {};
+
 function kpis() {
   const o = D.overview, L = D.live || {}, fc = o.forecast || [], peak = fc.reduce((m, f) => f.p50 > (m?.p50 ?? -1) ? f : m, null);
-  const w = (L.wind || []).slice(-1)[0] || {}, f24 = (L.fires_daily || []).slice(-1)[0] || {}, m = D.backtest?.metrics?.overall_48h || {};
+  const w = (L.wind || []).slice(-1)[0] || {}, f24 = (L.fires_daily || []).slice(-1)[0] || {}, h0 = Math.min(...fc.map(f => f.horizon_h)), m = lead(h0), now = o.latest;
   const P = D.pipeline?.latest?.stages || {}, cp = Object.values(P).reduce((s, x) => s + (x.checks_passed || 0), 0), ct = Object.values(P).reduce((s, x) => s + (x.checks_total || 0), 0);
   const K = [
-    ["Delhi AQI now", o.latest?.aqi, band(o.latest?.aqi)[1], o.latest?.aqi > 400 ? "var(--red)" : `var(${band(o.latest?.aqi)[2]})`],
-    ["72h peak forecast", peak?.p50, peak ? d8(peak.target_date) : "", peak?.p50 > 400 ? "var(--red)" : `var(${band(peak?.p50)[2]})`],
+    [`Delhi AQI · ${now ? d8(now.date) : "–"}`, now?.aqi, now ? `${band(now.aqi)[1]} · ${now.source === "cpcb_bulletin" ? "CPCB official" : now.proxy ? `estimate, ${now.n_stations} stn` : `${now.n_stations} stations`}` : "", o.latest?.aqi > 400 ? "var(--red)" : `var(${band(o.latest?.aqi)[2]})`],
+    ["3-day peak forecast", peak?.p50, peak ? d8(peak.target_date) : "", peak?.p50 > 400 ? "var(--red)" : `var(${band(peak?.p50)[2]})`],
     ["Upwind fires, 24h", f24.fires, "Punjab + Haryana", "var(--ds)"],
     ["Northwest wind", w.nw_frac != null ? Math.round(w.nw_frac * 100) : null, "% of hours · smoke corridor", w.nw_frac > .5 ? "var(--red)" : "var(--text)"],
     ["Night mixing height", w.blh_min, "metres · lower traps smoke", w.blh_min < 300 ? "var(--red)" : "var(--text)"],
-    ["Skill vs persistence", m.skill_vs_persistence != null ? Math.round(m.skill_vs_persistence * 100) : null, "% lower error, 48h", "var(--text)"],
+    ["Skill vs persistence", m.skill_vs_persistence != null ? Math.round(m.skill_vs_persistence * 100) : null, `% lower error, ${h0}h ahead`, "var(--text)"],
     ["Ledger blocks", D.ledger?.verify?.blocks ?? 0, D.ledger?.verify?.ok ? "chain intact" : "chain problem", D.ledger?.verify?.ok ? "var(--text)" : "var(--red)"],
     ["Pipeline checks", cp, `of ${ct} passed`, cp < ct ? "var(--ba)" : "var(--text)"],
   ];
@@ -185,12 +193,13 @@ function connectorsRow() {
   const N = D.nomad || {}, V = D.ledger?.verify || {};
   const C = [
     ["NASA FIRMS", "VIIRS fire detections · 375 m", fresh("raw_fires"), "https://firms.modaps.eosdis.nasa.gov/", "Ingest"],
-    ["CPCB stations", "PM2.5 + PM10, hourly", fresh("raw_aqi") || D.overview.latest?.date, "https://airquality.cpcb.gov.in/", "Ingest"],
+    ["CPCB daily bulletin", "Official Delhi AQI, every day at 4 PM", fresh("raw_official"), "https://cpcb.gov.in/", "Ingest · ground truth"],
+    ["CPCB stations", "PM2.5 + PM10, hourly, via OpenAQ", fresh("raw_aqi"), "https://airquality.cpcb.gov.in/", "Ingest"],
     ["Open-Meteo", "Wind, mixing height, weather", fresh("raw_weather"), "https://open-meteo.com/", "Ingest"],
     ["Copernicus CAMS", "Global air-quality model", fresh("raw_cams"), "https://atmosphere.copernicus.eu/", "Ingest · benchmark"],
     ["GitHub Actions", `Daily 06:00 IST run · ${V.blocks ?? 0} ledger blocks`, D.pipeline?.latest?.finished, "https://github.com/features/actions", "Orchestration"],
     ["OpenTimestamps", "Bitcoin-anchored proof of each day's forecasts", D.pipeline?.latest?.finished, "https://opentimestamps.org/", "Proof"],
-    ["Nomad Loop Engine", N.status === "complete" ? `${N.verdict} · ${(N.flows || []).length} flows` : "Awaiting first QA run", N.finished || null, "https://github.com/lakshaysharmaug22-crypto/nomad-loop-engine", "Release gate"],
+    ["Nomad Loop Engine", N.status === "complete" ? `${N.verdict} · ${N.stats?.steps ?? 0} steps explored` : "Awaiting first QA run", N.finished || null, "https://github.com/lakshaysharmaug22-crypto/nomad-loop-engine", "Release gate"],
     ["Public API", `${D.catalog?.datasets?.length || 0} JSON endpoints + OpenAPI`, D.catalog?.generated_at, "#api", "Output"],
   ];
   const cards = C.map(([t, s, f, href, role]) => { const [lt, lc] = light(f); const c = card({ eyebrow: role, title: t,
@@ -200,7 +209,7 @@ function connectorsRow() {
   row({ id: "connectors", title: "Connected systems", role: "Integrations", c: "--red", sub: "Every source and service this site depends on, with a live freshness light. Green is fresh, amber is stale, red needs attention.", cards });
 }
 function whyModal() {
-  const o = D.overview, e = (o.explain || {})["48"] || (o.explain || {})["24"] || [], br = o.brief || {};
+  const o = D.overview, h0 = Math.min(...(o.forecast || []).map(f => f.horizon_h)), e = (o.explain || {})[h0] || (o.explain || {})["48"] || (o.explain || {})["24"] || [], br = o.brief || {};
   const items = e.map(x => ({ label: FEAT[x.feature] || x.feature, v: x.aqi_points }));
   const w = 520, rh = 26, mx = Math.max(1, ...items.map(i => Math.abs(i.v))), mid = 250;
   let g = `<line x1="${mid}" x2="${mid}" y1="0" y2="${items.length * rh}" stroke="var(--line-2)"/>`;
@@ -209,8 +218,8 @@ function whyModal() {
     g += `<text class="lbl" x="${it.v >= 0 ? mid - 8 : mid + 8}" y="${y + 16}" text-anchor="${it.v >= 0 ? "end" : "start"}">${esc(it.label)}</text><rect x="${it.v >= 0 ? mid : mid - bw}" y="${y + 5}" width="${bw}" height="${rh - 10}" rx="3" fill="${it.v >= 0 ? "var(--vpoor)" : "var(--de)"}"/><text x="${it.v >= 0 ? mid + bw + 6 : mid - bw - 6}" y="${y + 16}" text-anchor="${it.v >= 0 ? "start" : "end"}">${it.v > 0 ? "+" : ""}${it.v}</text>`;
   });
   modal({
-    eyebrow: "Data Science · 48-hour forecast", title: "Why this forecast",
-    body: `<p class="muted" style="margin:0">Each bar is one input's contribution to the forecast AQI, in AQI points (SHAP values from the model). Red pushes the forecast up, teal pulls it down.</p>
+    eyebrow: `Data Science · ${h0}-hour forecast`, title: "Why this forecast",
+    body: `<p class="muted" style="margin:0">Each bar is one input's contribution to the forecast AQI, in AQI points (SHAP values from LightGBM averaged with the ridge terms). Red pushes the forecast up, teal pulls it down.</p>
       ${svg(w, items.length * rh + 4, g)}
       <div><div class="eyebrow" style="margin-bottom:6px">Daily brief · ${esc(br.generated_by || "")}</div><p style="margin:0;white-space:pre-wrap">${esc(br.text || "No brief generated in this run.")}</p></div>`,
   });
@@ -228,13 +237,14 @@ function forecastRow() {
       open: () => whyModal(),
     });
   });
+  const flag = (D.decision?.table?.thresholds || []).find(x => x.threshold === .15);
   const h48 = D.backtest?.h48 || [];
   const lastSeason = Math.max(...h48.map(r => r.season || 0));
   const s = h48.filter(r => r.season === lastSeason);
   const scoreboard = card({
     size: "wide", eyebrow: "Walk-forward backtest · 48h ahead", title: "Model vs baselines",
     body: `${bars([{ label: "Vayu model", v: m.mae, c: "var(--ds)" }, { label: "Persistence", v: m.mae_persistence, c: "var(--surface-3)" }, { label: "Climatology", v: m.mae_climatology, c: "var(--surface-3)" }], { h: 140, fmt: v => v == null ? "–" : v.toFixed(1) })}
-      <div class="stat-row"><div class="stat"><b class="num">${pct(m.skill_vs_persistence)}</b><span>lower error than persistence</span></div><div class="stat"><b class="num">${pct(m.coverage_80)}</b><span>inside the 80% band</span></div><div class="stat"><b class="num">${m.hits ?? "–"}/${m.severe_days ?? "–"}</b><span>severe days caught</span></div></div>`,
+      <div class="stat-row"><div class="stat"><b class="num">${pct(m.skill_vs_persistence)}</b><span>lower error than persistence</span></div><div class="stat"><b class="num">${pct(m.coverage_80)}</b><span>inside the 80% band</span></div><div class="stat"><b class="num">${flag ? `${flag.tp}/${flag.tp + flag.fn}` : "–"}</b><span>severe days flagged at 15% risk, with ${flag?.fp ?? "–"} false alarms</span></div></div>`,
     foot: `Mean absolute error in AQI points · ${m.n || 0} forecasts`, open: () => backtestModal(),
   });
   const season = card({
@@ -253,9 +263,9 @@ function forecastRow() {
   const drivers = card({
     eyebrow: "What the model listens to", title: "Top inputs",
     body: hbars(imp.slice(0, 6).map(i => ({ label: FEAT[i.feature] || i.feature, v: i.share, c: "var(--ds)" })), { w: 300, labelW: 160 }),
-    foot: "Share of model gain, 48h model", open: () => whyModal(),
+    foot: "Share of gain in the LightGBM half, 48h model", open: () => whyModal(),
   });
-  row({ id: "forecast", title: "Next 72 hours", role: "Data Science", c: "--ds", sub: "Quantile forecasts with conformal calibration, scored against persistence and climatology on seasons the model never saw.", cards: [...days, scoreboard, season, calib, drivers] });
+  row({ id: "forecast", title: "Next 3 days", role: "Data Science", c: "--ds", sub: "Ridge and LightGBM averaged, with conformal bands. Leads count from the last observed day. Scored against persistence and climatology on seasons the model never saw.", cards: [...days, scoreboard, season, calib, drivers] });
 }
 function bandStrip(f) {
   const w = 280, x = sc(0, 500, 0, w);
@@ -307,7 +317,7 @@ function findingChart(f, w) {
   return "";
 }
 function kpiModal() {
-  const K = [["Severe day", "Daily city AQI above 400 on the CPCB scale.", "v_aqi_daily"], ["City AQI", "Mean of station AQIs; each station AQI is the max of its 24h PM2.5 and PM10 sub-indices (≥16 valid hours).", "v_aqi_daily"],
+  const K = [["Severe day", "Daily city AQI above 400 on the CPCB scale.", "v_aqi_daily"], ["City AQI", "CPCB's daily bulletin figure from 2026. Before that, the mean of station AQIs over the same 24 hours to 4 PM, where each station AQI is the max of its PM2.5 and PM10 sub-indices (≥16 valid hours).", "v_aqi_daily"],
     ["Upwind fire load", "VIIRS fire detections in Punjab and Haryana per day.", "v_fires_upwind"], ["Northwest wind share", "Share of hours with wind from 270–340° at Delhi.", "v_wind_daily"],
     ["Hit rate", "Severe days warned ÷ all severe days.", "v_forecasts"], ["False-alarm ratio", "Warnings without a severe day ÷ all warnings.", "v_forecasts"],
     ["Coverage (80%)", "Share of days where observed AQI fell inside p10–p90.", "v_forecasts"], ["Skill vs persistence", "1 − model MAE ÷ persistence MAE, same days and horizon.", "v_forecasts"]];
@@ -346,14 +356,14 @@ function deskRow() {
     $("#costcurve").innerHTML = lineChart({ n: T.length, w: 360, h: 170, y0: 0, y1: Math.max(...costs) * 1.08, yt: [0, Math.max(...costs) / 2, Math.max(...costs)], series: [{ v: costs, c: "var(--ba)", area: true }, { v: costs.map((c, k) => k === i ? c : null), c: "#fff", dots: true, r: 5 }], xl: [[0, "2%"], [T.length - 1, "98%"], [i, pct(r.threshold)]] }) + `<div class="muted" style="font-size:12px">Season cost (₹ Cr) at every threshold · white dot = yours</div>`;
     const top = [...fc].sort((a, b) => b.p_severe - a.p_severe)[0];
     if (top) { const act = top.p_severe >= r.threshold, st = top.p50 > 450 ? "Stage IV" : top.p50 > 400 ? "Stage III" : top.p50 > 300 ? "Stage II" : top.p50 > 200 ? "Stage I" : "Stage I";
-      $("#call").innerHTML = `<div class="big" style="color:${act ? "var(--vpoor)" : "var(--qa)"}">${act ? esc(st) : "Hold"}</div><p class="take" style="margin-top:8px">${act ? `Pre-announce for ${d8(top.target_date)}: P(severe) ${pct(top.p_severe)} clears your ${pct(r.threshold)} threshold, ${top.horizon_h} hours ahead.` : `Highest P(severe) in the next 72 hours is ${pct(top.p_severe)}, below your ${pct(r.threshold)} threshold.`}</p>`; }
+      $("#call").innerHTML = `<div class="big" style="color:${act ? "var(--vpoor)" : "var(--qa)"}">${act ? esc(st) : "Hold"}</div><p class="take" style="margin-top:8px">${act ? `Pre-announce for ${d8(top.target_date)}: P(severe) ${pct(top.p_severe)} clears your ${pct(r.threshold)} threshold, ${top.horizon_h} hours ahead.` : `Highest P(severe) in the next 3 days is ${pct(top.p_severe)}, below your ${pct(r.threshold)} threshold.`}</p>`; }
   };
   ["cfa", "cmiss"].forEach(id => $("#" + id).addEventListener("input", upd)); upd();
 }
 function memoModal(stt) {
   const r = stt.r, fc = [...(D.overview.forecast || [])].sort((a, b) => b.p_severe - a.p_severe), top = fc[0], F = Object.fromEntries((D.findings || []).map(f => [f.id, f]));
   const act = top && top.p_severe >= r.threshold, cost = r.fp * stt.cfa + r.fn * stt.cmiss, react = (r.tp + r.fn) * stt.cmiss;
-  const text = `To: Air quality response cell\nFrom: Vayu Pramaan forecasting desk\nRe: GRAP call for the next 72 hours\n\nRecommendation\n${act ? `Pre-announce restrictions for ${d8(top.target_date)} (forecast AQI ${n0(top.p50)}, 80% range ${n0(top.p10)}–${n0(top.p90)}, P(severe) ${pct(top.p_severe)}).` : "Hold at the current GRAP stage and re-check after the next run."}\n\nEvidence\n• ${F.lag?.takeaway || ""}\n• ${F.wind?.takeaway || ""}\n• ${F.cams?.takeaway || ""}\n\nPolicy performance (walk-forward backtest, 48h ahead)\n• Warning threshold: P(severe) ≥ ${pct(r.threshold)}\n• Severe days warned 48h ahead: ${r.tp} of ${r.tp + r.fn}\n• False alarms: ${r.fp}\n• Cost under stated assumptions: ₹${n0(cost)} Cr vs ₹${n0(react)} Cr reacting on the day\n\nAssumptions\nFalse alarm ₹${stt.cfa} Cr/day; missed severe day ₹${stt.cmiss} Cr/day. Planning inputs set by the reader, not measured costs.`;
+  const text = `To: Air quality response cell\nFrom: Vayu Pramaan forecasting desk\nRe: GRAP call for the next 3 days\n\nRecommendation\n${act ? `Pre-announce restrictions for ${d8(top.target_date)} (forecast AQI ${n0(top.p50)}, 80% range ${n0(top.p10)}–${n0(top.p90)}, P(severe) ${pct(top.p_severe)}).` : "Hold at the current GRAP stage and re-check after the next run."}\n\nEvidence\n• ${F.lag?.takeaway || ""}\n• ${F.wind?.takeaway || ""}\n• ${F.cams?.takeaway || ""}\n\nPolicy performance (walk-forward backtest, 48h ahead)\n• Warning threshold: P(severe) ≥ ${pct(r.threshold)}\n• Severe days warned 48h ahead: ${r.tp} of ${r.tp + r.fn}\n• False alarms: ${r.fp}\n• Cost under stated assumptions: ₹${n0(cost)} Cr vs ₹${n0(react)} Cr reacting on the day\n\nAssumptions\nFalse alarm ₹${stt.cfa} Cr/day; missed severe day ₹${stt.cmiss} Cr/day. Planning inputs set by the reader, not measured costs.`;
   modal({ eyebrow: "Business Analyst", title: "Stakeholder memo", body: `<div class="memo" id="memo">${esc(text)}</div><div><button class="btn small ghost" id="cp">Copy memo</button></div>`,
     after: b => { $("#cp", b).onclick = () => { const btn = $("#cp", b); navigator.clipboard?.writeText(text).then(() => btn.textContent = "Copied", () => { getSelection().selectAllChildren($("#memo", b)); btn.textContent = "Selected. Press Ctrl+C"; }); }; } });
 }
@@ -397,14 +407,14 @@ function liveRow() {
     foot: `Latest: ${H.length ? n0(H[H.length - 1].pm25) + " µg/m³" : "–"}`, open: null });
   const stations = card({ eyebrow: "Latest full day", title: "Stations, worst first",
     body: S.slice(0, 7).map(s => { const b = band(s.aqi); return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px"><span>${esc(s.station)}</span><span class="num mono" style="color:var(${b[2]})">${n0(s.aqi)}</span></div><div class="bar" style="--c:var(${b[2]})"><i style="width:${Math.min(100, s.aqi / 5)}%"></i></div>`; }).join(""),
-    foot: `${S.length} stations reporting`, open: () => modal({ eyebrow: "Data Engineering · station layer", title: "All stations, latest day", body: table(["station", "aqi", "pm25", "pm10", "hours"], S) }) });
+    foot: `${S.length} stations in the open archive${S[0]?.date ? " · " + d8(S[0].date) : ""}`, open: () => modal({ eyebrow: "Data Engineering · station layer", title: "All stations, latest day", body: table(["station", "aqi", "pm25", "pm10", "hours"], S) }) });
   const fires = card({ eyebrow: "Punjab + Haryana · VIIRS", title: "Fires, last 14 days",
     body: bars(F.map(x => ({ label: d8(x.date).split(" ")[0], v: x.fires, c: "var(--ds)" })), { w: 300, h: 150 }), foot: `${n0(F.reduce((s, x) => s + (x.fires || 0), 0))} detections`, open: null });
   const w = W[W.length - 1] || {};
   const wind = card({ eyebrow: "Transport + mixing", title: "Wind and mixing height",
     body: `${windRose(w.wind_dir, w.wind_speed)}<div class="stat-row"><div class="stat"><b class="num">${pct(w.nw_frac)}</b><span>hours from NW</span></div><div class="stat"><b class="num">${n0(w.blh_min)} m</b><span>night mixing height</span></div><div class="stat"><b class="num">${w.wind_speed ?? "–"}</b><span>wind m/s</span></div></div>`,
     foot: `${d8(w.date)} · Delhi`, open: null });
-  row({ id: "live", title: "Live now", role: "Data Engineering", c: "--de", sub: "The freshest layer of the warehouse: hourly station data, today's fires and the weather that moves smoke.", cards: [hourly, stations, fires, wind] });
+  row({ id: "live", title: "Live now", role: "Data Engineering", c: "--de", sub: "The newest rows in the warehouse. Weather and fires are current; the open station archive runs up to 4 days behind, so check the dates.", cards: [hourly, stations, fires, wind] });
 }
 function windRose(dir, spd) {
   if (dir == null) return "";
@@ -465,8 +475,8 @@ function ledgerRow() {
   G.forEach(g => { const k = `${g.source}·${g.horizon_h}`; (byS[k] = byS[k] || []).push(g); });
   const graded = card({ size: "wide", eyebrow: "Live, after the fact", title: "Graded forecasts",
     body: G.length ? table(["source", "horizon", "n", "MAE", "in band"], Object.entries(byS).map(([k, a]) => ({ source: k.split("·")[0], horizon: k.split("·")[1] + "h", n: a.length, MAE: a.reduce((s, x) => s + x.abs_err, 0) / a.length, "in band": a[0].p10 == null ? "–" : pct(a.filter(x => x.in_band).length / a.length) })))
-      : `<p class="take">Grading starts two days after the first real forecast, once CPCB data settles. Every committed forecast, ours and CAMS's, is scored the same way.</p>`,
-    foot: "Ours vs Copernicus CAMS, same days and horizons" });
+      : `<p class="take">Grading starts when CPCB publishes the AQI for the first forecast day. Every committed forecast, ours and CAMS's, is scored the same way.</p>`,
+    foot: "Ours vs Copernicus CAMS, scored on CPCB's official AQI" });
   row({ id: "ledger", title: "Public ledger", role: "Systems", c: "--de", sub: "Forecasts are hashed, rolled into a Merkle root and chained to the previous day before the outcome exists. Verify any block here; nothing is taken on trust.", cards: [status, ...bc, graded] });
 }
 function verifyModal(b, prev) {
@@ -600,7 +610,7 @@ function arenaRow() {
     body: bars(fair.map((r, i) => ({ label: r.model.split(" ")[0], v: r.season_wins || 0, c: i === 0 ? "var(--ds)" : i === fair.length - 1 ? "var(--red)" : "var(--surface-3)" })), { w: 300, h: 150 }),
     foot: "Seasons where each model had the lowest error", open: () => arenaModal(h48) });
   const sev = card({ eyebrow: `${h48.horizon_h}h ahead`, title: "Who catches severe days",
-    body: hbars(h48.rows.map(r => ({ label: r.model.replace(" (LightGBM quantile)", ""), v: r.csi || 0, c: r.reference ? "var(--dim)" : r.model.startsWith("Vayu") ? "var(--ds)" : "var(--surface-3)" })), { w: 300, labelW: 150, fmt: v => v.toFixed(2) }),
+    body: hbars(h48.rows.map(r => ({ label: r.model.replace(" (ridge + LightGBM)", ""), v: r.csi || 0, c: r.reference ? "var(--dim)" : r.model.startsWith("Vayu") ? "var(--ds)" : "var(--surface-3)" })), { w: 300, labelW: 150, fmt: v => v.toFixed(2) }),
     foot: "Critical success index for AQI > 400", open: () => arenaModal(h48) });
   const note = card({ eyebrow: "Read this first", title: "Why CAMS sits apart", body: `<p class="take">${esc(A.note || "")}</p>`, foot: "" });
   row({ id: "arena", title: "Model arena", role: "Data Science", c: "--ds", sub: "The model has to beat simple challengers on seasons it never saw. Winner in orange, weakest fair contender in red.", cards: [...cards, wins, sev, note] });
@@ -731,7 +741,7 @@ const search = (() => {
     (D.live?.stations_latest || []).forEach(s => add("Stations", s.station, `AQI ${n0(s.aqi)} · ${band(s.aqi)[1]}`, "station", () => modal({ eyebrow: "Station · latest full day", title: s.station, body: `<div class="big" style="color:var(${band(s.aqi)[2]})">${n0(s.aqi)}</div>${table(["station", "aqi", "pm25", "pm10", "hours"], [s])}` }), s.aqi > 400));
     (D.findings || []).forEach(f => add("Findings", f.title, f.takeaway || "", "finding", () => openFinding(f)));
     (D.agent?.results || []).forEach(r => add("Ask Vayu", r.question, r.category, "question", () => askModal(r)));
-    [["Severe day", "AQI above 400"], ["City AQI", "CPCB method"], ["Hit rate", "severe days warned"], ["False-alarm ratio", "warnings without severe day"], ["Coverage", "p10–p90 band"], ["Skill vs persistence", "error reduction"], ["Northwest wind share", "smoke corridor"], ["Upwind fire load", "VIIRS detections"]]
+    [["Severe day", "AQI above 400"], ["City AQI", "CPCB bulletin"], ["Hit rate", "severe days warned"], ["False-alarm ratio", "warnings without severe day"], ["Coverage", "p10–p90 band"], ["Skill vs persistence", "error reduction"], ["Northwest wind share", "smoke corridor"], ["Upwind fire load", "VIIRS detections"]]
       .forEach(([k, v]) => add("KPIs", k, v, "kpi", kpiModal, k === "Severe day"));
     (D.ledger?.blocks || []).forEach((b, i, arr) => add("Ledger", `Block #${b.height}`, `${b.run_date} · ${b.n} forecasts · ${b.root.slice(0, 10)}…`, "block", () => verifyModal(b, arr[i - 1])));
     (D.catalog?.datasets || []).forEach(d => add("Open data", d.endpoint, d.title, "GET", () => apiModal(d)));

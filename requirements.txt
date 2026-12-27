@@ -6,3 +6,4 @@ numpy==2.4.6
 pyarrow==27.0.0
 requests==2.34.2
 scikit-learn==1.9.1
+pypdf==7.4.2

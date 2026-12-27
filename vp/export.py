@@ -62,7 +62,7 @@ def write_all(ctx: dict, run) -> int:
     n += _w("live.json", {
         "city_hourly": _df(con.execute("""select strftime(ts, '%Y-%m-%dT%H:00') ts, pm25, pm10, n_stations from aqi_hourly_city
             where ts >= (select max(ts) from aqi_hourly_city) - interval 7 day order by ts""").df()),
-        "stations_latest": _df(con.execute("""select station, aqi, pm25, pm10, hours from v_station_daily
+        "stations_latest": _df(con.execute("""select station, date, aqi, pm25, pm10, hours from v_station_daily
             where date = (select max(date) from v_station_daily) order by aqi desc""").df()),
         "fires_daily": _df(con.execute("""select date, fires, fires_punjab, fires_haryana, frp_sum from v_fires_upwind
             where date >= (select max(date) from v_fires_upwind) - 13 order by date""").df()),
@@ -79,8 +79,8 @@ def write_all(ctx: dict, run) -> int:
         left join v_cams_daily c using (date)
         where month(a.date) in (9, 10, 11, 12) order by a.date""").df()))
 
-    # real detections for the season replay: latest Oct–Nov with fires, up to 220 per day
-    yr = warehouse.scalar(con, "select max(year(date)) from raw_fires where month(date) in (10, 11)")
+    # real detections for the season replay: latest Oct–Nov with near-complete fire data, up to 220 per day
+    yr = warehouse.scalar(con, "select max(y) from (select year(date) y from v_fires_upwind where month(date) in (10, 11) and fires is not null group by 1 having count(*) >= 50)")
     pts = con.execute(f"""select date, round(lat, 3) lat, round(lon, 3) lon, state from raw_fires
         where year(date) = {yr or 0} and month(date) in (10, 11)
         qualify row_number() over (partition by date order by hash(lat, lon)) <= 220 order by date""").df()

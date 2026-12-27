@@ -133,7 +133,7 @@ def test_grade_after_scalar_query(tmp_ledger):
     ledger.commit(rows("2026-10-01"), "2026-10-01", "x")
     con = duckdb.connect()
     con.execute(warehouse.MACROS)
-    con.execute("create table aqi_daily as select date '2026-10-01' as date, 360 as aqi")
+    con.execute("create table aqi_daily as select date '2026-10-01' as date, 360 as aqi, 'cpcb_bulletin' as source")
     assert warehouse.scalar(con, "select si_pm25(?)", [60]) == 100
     assert len(ledger.grade(con)) == 3
 
@@ -157,3 +157,90 @@ def test_feed_outage_uses_recent_snapshot_only(tmp_path, monkeypatch, age, ok):
         r.rows_out = len(ingest.live_or_recent(r, down, "weather", "forecast"))
     assert run.steps[0].status == ("warn" if ok else "failed")
     assert run.failed is not ok
+
+
+BULLETINS = {  # the three layouts CPCB has used in 2026
+    "one line": "Air Quality Index on Jan 21 , 2026 @ 4 PM (Average of past 24 hours) 21 Baddi Poor 210 PM10 1/1 "
+                "70 Delhi Very Poor 322 PM2.5, PM10 38/40 71 Dewas Moderate 122 PM10 1/1",
+    "cell per line": "Air Quality Index on Jan 21 , 2026\n@ 4 PM\n70\nDelhi\nVery Poor\n322\nPM 2.5\n38/40\n71\nDewas\nModerate\n122",
+    "category last": "Air Quality Index on Jan 21, 2026 @ 4 PM\n69 Dehradun 91 1/1\nSatisfactory PM 2.5\n70 Delhi 322 38/40\nVery Poor PM 2.5, PM 10\n71 Dewas 122 1/1",
+}
+
+
+@pytest.mark.parametrize("layout", BULLETINS)
+def test_bulletin_parser(layout):
+    from datetime import date
+    from vp.ingest import parse_bulletin
+    assert parse_bulletin(BULLETINS[layout], date(2026, 1, 21)) == {"aqi": 322, "stations": 38, "stations_total": 40}
+    assert parse_bulletin(BULLETINS[layout], date(2026, 1, 22)) is None  # another day's file
+    assert parse_bulletin(BULLETINS[layout].replace("322", "222"), date(2026, 1, 21)) is None  # figure and category disagree
+
+
+def test_bulletins_resume_and_survive_an_outage(tmp_path, monkeypatch):
+    from vp import config, ingest
+    from vp.runner import StepResult
+    monkeypatch.setattr(config, "RAW", tmp_path)
+    asked = []
+
+    def fake(day, status="ok"):
+        asked.append(day)
+        return {"date": day, "aqi": 300 if status == "ok" else None, "stations": 40, "stations_total": 40, "status": status}
+
+    monkeypatch.setattr(ingest, "_bulletin", fake)
+    first = ingest.cpcb_official(StepResult("ingest", "x"))
+    assert len(first) == len(asked) > 300
+    asked.clear()
+    ingest.cpcb_official(StepResult("ingest", "x"))
+    assert not asked  # nothing is fetched twice
+    (tmp_path / "official" / "delhi.parquet").unlink()
+    monkeypatch.setattr(ingest, "_bulletin", lambda d: fake(d, "unreachable: HTTP 503"))
+    asked.clear()
+    res = StepResult("ingest", "x")
+    assert ingest.cpcb_official(res).empty and len(asked) == 6  # gives up after one batch instead of hammering
+    assert not res.checks[0].passed and res.checks[0].severity == "warn"
+
+
+def test_station_clock_is_indian_time():
+    import pandas as pd
+    from vp.ingest import _parse_long
+    from vp.runner import StepResult
+    for suffix in ("", "Z", "+05:30"):
+        df = pd.DataFrame({"Timestamp": [f"2024-11-01 {h:02d}:00:00{suffix}" for h in range(24)], "PM2.5 (µg/m³)": range(24)})
+        out = _parse_long(df, "X", StepResult("ingest", "x"))
+        assert str(out.ts.min()) == "2024-11-01 00:00:00" and str(out.ts.max()) == "2024-11-01 23:00:00"
+
+
+@pytest.fixture()
+def raw(tmp_path, monkeypatch):
+    import pandas as pd
+    from vp import config
+    monkeypatch.setattr(config, "RAW", tmp_path)
+    monkeypatch.setattr(warehouse, "RAW", tmp_path.as_posix())
+    for s in ("official", "aqi", "fires"):
+        (tmp_path / s).mkdir()
+    ts = pd.date_range("2026-01-01 16:00", periods=48, freq="h")  # two AQI days: 2 and 3 January
+    pd.concat([pd.DataFrame({"station": f"S{i}", "ts": ts, "pm25": 60.0, "pm10": 100.0, "aqi": float("nan")}) for i in range(5)]) \
+        .to_parquet(tmp_path / "aqi" / "a.parquet")
+    pd.DataFrame({"date": pd.to_datetime(["2026-01-02"]), "aqi": [380.0], "stations": [39.0], "stations_total": [40.0], "status": ["ok"]}) \
+        .to_parquet(tmp_path / "official" / "delhi.parquet")
+    fire = {"time_utc": "0800", "lat": 30.0, "lon": 75.0, "frp": 1.0, "confidence": "n", "satellite": "N", "state": "Punjab"}
+    for name, days in (("live_20260107", ["2026-01-03"]), ("live_20260120", ["2026-01-20"])):
+        pd.DataFrame([{"date": pd.Timestamp(d).date(), **fire} for d in days]).to_parquet(tmp_path / "fires" / f"{name}.parquet")
+    con = duckdb.connect()
+    con.execute(warehouse.MACROS)
+    from vp.runner import StepResult
+    warehouse.load_raw(con, StepResult("validate", "x"))
+    for t in ("station_daily", "aqi_daily", "fires_daily"):
+        warehouse.transform(con, t)
+    return con
+
+
+def test_official_aqi_wins_and_day_ends_at_4pm(raw):
+    rows = raw.execute("select date::varchar, aqi, source, n_stations from aqi_daily order by date").fetchall()
+    assert rows == [("2026-01-02", 380, "cpcb_bulletin", 39), ("2026-01-03", 100, "stations", 5)]
+
+
+def test_missing_fire_days_are_unknown_not_zero(raw):
+    f = dict(raw.execute("select date::varchar, fires from fires_daily").fetchall())
+    assert f["2026-01-03"] == 1 and f["2026-01-05"] == 0  # inside a file's window
+    assert f["2026-01-10"] is None  # no file covers it
