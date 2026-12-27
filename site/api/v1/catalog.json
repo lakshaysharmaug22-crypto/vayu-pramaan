@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-27T12:44:21+00:00",
+ "generated_at": "2026-12-27T12:56:10+00:00",
  "datasets": [
   {
    "id": "aqi/daily",
@@ -44,7 +44,7 @@
      "column_type": "VARCHAR"
     }
    ],
-   "bytes": 454599,
+   "bytes": 454512,
    "license": "Open data; attribute the original source"
   },
   {
@@ -239,7 +239,7 @@
    "rows": null,
    "freshness": "2026-12-27",
    "schema": [],
-   "bytes": 5442,
+   "bytes": 5438,
    "license": "Open data"
   }
  ]
