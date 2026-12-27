@@ -9,7 +9,7 @@
   "/api/v1/aqi/daily.json": {
    "get": {
     "summary": "Delhi city AQI, daily",
-    "description": "CPCB method: mean of station AQIs (PM2.5 + PM10 sub-indices, \u226516 valid hours).",
+    "description": "24 hours to 4 PM IST. source says where each figure comes from: cpcb_bulletin (official), stations (mean of station AQIs, 2017-2025) or estimate.",
     "responses": {
      "200": {
       "description": "OK",
@@ -47,6 +47,9 @@
              },
              "n_stations": {
               "type": "integer"
+             },
+             "source": {
+              "type": "string"
              }
             }
            }
@@ -112,7 +115,7 @@
   "/api/v1/fires/daily.json": {
    "get": {
     "summary": "Upwind fire detections, daily",
-    "description": "VIIRS detections in Punjab and Haryana, split by state.",
+    "description": "VIIRS detections in Punjab and Haryana, split by state. Null means no data for that day, not zero fires.",
     "responses": {
      "200": {
       "description": "OK",
@@ -264,8 +267,8 @@
   },
   "/api/v1/forecast/latest.json": {
    "get": {
-    "summary": "Latest forecast (72 hours)",
-    "description": "Latest forecast (72 hours).",
+    "summary": "Latest forecast (next 3 days)",
+    "description": "Latest forecast (next 3 days).",
     "responses": {
      "200": {
       "description": "OK",
