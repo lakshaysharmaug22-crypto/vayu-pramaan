@@ -130,7 +130,7 @@ def _takeaway(fid: str, df: pd.DataFrame) -> str:
         if dw and wd:
             parts.append(f"Diwali days average {dw:.0f} vs {wd:.0f} on other weekdays")
         if wd and we:
-            parts.append(f"weekends run {wd - we:.0f} points lower")
+            parts.append(f"weekends run {abs(wd - we):.0f} points {'lower' if wd >= we else 'higher'}")
         return (". ".join(parts) + ".").capitalize() if parts else ""
     if fid == "cams":
         r = df.iloc[0]
