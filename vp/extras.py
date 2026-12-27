@@ -63,7 +63,7 @@ def arena(con, bt: pd.DataFrame) -> dict:
     cams = con.execute("select date, aqi_equiv from v_cams_daily").df()
     cams["date"] = pd.to_datetime(cams["date"])
     b = bt.merge(cams, left_on="target_date", right_on="date", how="left")
-    contenders = [("Vayu (LightGBM quantile)", "p50", False), ("Ridge regression", "ridge", False),
+    contenders = [("Vayu (ridge + LightGBM)", "p50", False), ("LightGBM alone", "lgbm", False), ("Ridge alone", "ridge", False),
                   ("Persistence", "persistence", False), ("Climatology", "climatology", False),
                   ("CAMS same-day analysis", "aqi_equiv", True)]
     out = {"note": "CAMS here is its analysis of the day itself, not a forecast made in advance: a reference point, "
@@ -177,9 +177,9 @@ def drift(feats: pd.DataFrame, bt: pd.DataFrame, graded: pd.DataFrame | None, wi
 # ---- lineage ----
 LINEAGE = {
     "nodes": [
-        ("src_firms", "NASA FIRMS", "source"), ("src_cpcb", "CPCB stations", "source"), ("src_openaq", "OpenAQ archive", "source"),
+        ("src_bulletin", "CPCB bulletin", "source"), ("src_firms", "NASA FIRMS", "source"), ("src_cpcb", "CPCB stations", "source"), ("src_openaq", "OpenAQ archive", "source"),
         ("src_meteo", "Open-Meteo", "source"), ("src_cams", "Copernicus CAMS", "source"),
-        ("raw_fires", "raw_fires", "raw"), ("raw_aqi", "raw_aqi", "raw"), ("raw_weather", "raw_weather", "raw"), ("raw_cams", "raw_cams", "raw"),
+        ("raw_official", "raw_official", "raw"), ("raw_fires", "raw_fires", "raw"), ("raw_aqi", "raw_aqi", "raw"), ("raw_weather", "raw_weather", "raw"), ("raw_cams", "raw_cams", "raw"),
         ("station_daily", "station_daily", "curated"), ("aqi_daily", "aqi_daily", "curated"), ("aqi_hourly_city", "aqi_hourly_city", "curated"),
         ("fires_daily", "fires_daily", "curated"), ("wind_daily", "wind_daily", "curated"), ("cams_daily", "cams_daily", "curated"),
         ("cams_forecast_daily", "cams_forecast_daily", "curated"),
@@ -188,7 +188,7 @@ LINEAGE = {
         ("whatif", "What-if", "product"), ("arena", "Model arena", "product"), ("drift", "Drift monitor", "product"), ("api", "Public API", "product"),
     ],
     "edges": [
-        ("src_firms", "raw_fires"), ("src_cpcb", "raw_aqi"), ("src_openaq", "raw_aqi"), ("src_meteo", "raw_weather"), ("src_cams", "raw_cams"),
+        ("src_bulletin", "raw_official"), ("raw_official", "aqi_daily"), ("src_firms", "raw_fires"), ("src_cpcb", "raw_aqi"), ("src_openaq", "raw_aqi"), ("src_meteo", "raw_weather"), ("src_cams", "raw_cams"),
         ("raw_aqi", "station_daily"), ("station_daily", "aqi_daily"), ("raw_aqi", "aqi_hourly_city"), ("raw_fires", "fires_daily"),
         ("raw_weather", "wind_daily"), ("raw_cams", "cams_daily"), ("raw_cams", "cams_forecast_daily"),
         ("aqi_daily", "features"), ("fires_daily", "features"), ("wind_daily", "features"),
@@ -199,7 +199,7 @@ LINEAGE = {
         ("aqi_daily", "api"), ("fires_daily", "api"), ("wind_daily", "api"), ("ledger", "api"), ("station_daily", "api"),
     ],
 }
-STEP_FOR = {"raw_fires": "contracts · raw_fires", "raw_aqi": "contracts · raw_aqi", "raw_weather": "contracts · raw_weather",
+STEP_FOR = {"raw_official": "contracts · raw_official", "raw_fires": "contracts · raw_fires", "raw_aqi": "contracts · raw_aqi", "raw_weather": "contracts · raw_weather",
             "raw_cams": "contracts · raw_cams", "features": "feature table (t0 -> t0+h)", "backtest": "walk-forward backtest",
             "live_models": "live forecast (train on all history)", "ledger": "verify chain"}
 
@@ -216,7 +216,7 @@ def lineage(con, run) -> dict:
                                        "order by ordinal_position").df().to_dict("records")
         st = steps.get(STEP_FOR.get(nid, nid))
         if st:
-            n["status"], n["duration_s"] = st.status, st.duration_s
+            n["status"], n["duration_s"], n["freshness"] = st.status, st.duration_s, st.freshness
             n["checks"] = [{"name": c.name, "passed": c.passed, "detail": c.detail} for c in st.checks]
             if st.freshness:
                 n["freshness"] = str(st.freshness)[:16]
@@ -227,13 +227,13 @@ def lineage(con, run) -> dict:
 # ---- public API + catalog ----
 API = C.ROOT / "site" / "api" / "v1"
 DATASETS = [
-    ("aqi/daily", "Delhi city AQI, daily", "select date, aqi, band, grap, pm25, pm10, n_stations from v_aqi_daily order by date",
-     "CPCB method: mean of station AQIs (PM2.5 + PM10 sub-indices, ≥16 valid hours).", "CPCB via OpenCity / OpenAQ", "daily"),
+    ("aqi/daily", "Delhi city AQI, daily", "select date, aqi, band, grap, pm25, pm10, n_stations, source from v_aqi_daily order by date",
+     "24 hours to 4 PM IST. source says where each figure comes from: cpcb_bulletin (official), stations (mean of station AQIs, 2017-2025) or estimate.", "CPCB bulletin; CPCB via OpenCity / OpenAQ", "daily"),
     ("aqi/stations-latest", "Station AQI, latest full day",
      "select station, date, aqi, pm25, pm10, hours from v_station_daily where date = (select max(date) from v_station_daily) order by aqi desc",
      "One row per reporting station.", "CPCB via OpenCity / OpenAQ", "daily"),
     ("fires/daily", "Upwind fire detections, daily", "select * from v_fires_upwind order by date",
-     "VIIRS detections in Punjab and Haryana, split by state.", "NASA FIRMS", "daily"),
+     "VIIRS detections in Punjab and Haryana, split by state. Null means no data for that day, not zero fires.", "NASA FIRMS", "daily"),
     ("weather/daily", "Transport and mixing, daily", "select * from v_wind_daily order by date",
      "Delhi wind, northwest-wind share (Delhi and Ludhiana), mixing height, temperature, humidity, rain.", "Open-Meteo", "daily"),
     ("cams/daily", "Copernicus CAMS analysis, daily", "select * from v_cams_daily order by date",
@@ -260,7 +260,7 @@ def write_api(con, overview: dict, backtest_metrics: dict) -> dict:
                         "bytes": f.stat().st_size, "license": "Open data; attribute the original source"})
     e = ledger.load_entries()
     extra = {
-        "forecast/latest": ("Latest forecast (72 hours)", {"generated_at": now, "forecast": overview.get("forecast"), "grap_call": overview.get("grap_call")}),
+        "forecast/latest": ("Latest forecast (next 3 days)", {"generated_at": now, "forecast": overview.get("forecast"), "grap_call": overview.get("grap_call")}),
         "forecast/ledger": ("Every committed forecast", {"generated_at": now, "chain": ledger.verify(), "entries": json.loads(e.to_json(orient="records")) if len(e) else []}),
         "metrics/backtest": ("Backtest metrics", {"generated_at": now, **backtest_metrics}),
     }

@@ -54,7 +54,7 @@ where month(a.date) in (10, 11, 12) and f.fires < 20""",
        round(sum(fires_punjab) * 100.0 / nullif(sum(fires), 0), 1) as punjab_pct
 from v_fires_upwind
 where month(date) in (10, 11)
-group by season having sum(fires) > 0 order by season""",
+group by season having count(fires) >= 50 order by season  -- seasons with near-complete fire data""",
     },
     {
         "id": "calendar",
@@ -175,5 +175,5 @@ def brief_facts(con, forecast: pd.DataFrame, explain: dict) -> dict:
         "wind_today": _records(wind)[0] if len(wind) else None,
         "forecast": _records(forecast[["target_date", "horizon_h", "p10", "p50", "p90", "p_severe"]]
                              .assign(target_date=lambda d: d.target_date.astype(str).str[:10])),
-        "top_drivers_48h": explain.get(48, []),
+        "top_drivers": explain.get(int(forecast.horizon_h.min()), []) if len(forecast) else [],
     }

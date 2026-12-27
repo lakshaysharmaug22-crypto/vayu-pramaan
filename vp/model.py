@@ -1,4 +1,8 @@
-"""Stage 5 · Model. Quantile LightGBM per horizon, walk-forward backtest, live forecast.
+"""Stage 5 · Model. Ridge + quantile LightGBM per horizon, walk-forward backtest, live forecast.
+
+The forecast is the plain average of the two. The trees see interactions and set the width of the
+band; the linear half extrapolates into weather the trees have not seen. Equal weights on purpose:
+nothing is tuned on the seasons the model is scored on.
 
 P(severe) comes from the forecast distribution itself (a normal fitted to p10/p50/p90),
 so the probability and the band always agree.
@@ -32,23 +36,54 @@ def _fit_raw(tr: pd.DataFrame) -> dict:
         m = lgb.LGBMRegressor(alpha=q, **PARAMS)
         m.fit(tr[FEATURES], tr["target"])
         models[q] = m
+    models["_ridge"] = _fit_ridge(tr)
     return models
 
 
-def fit(train: pd.DataFrame, conformal: bool = True) -> dict:
+def _fit_ridge(tr: pd.DataFrame, lam: float = 10.0) -> dict:
+    """Standardised ridge regression, closed form. Missing inputs count as the training median."""
+    X = tr[FEATURES].astype(float)
+    med = X.median()
+    X = X.fillna(med)
+    mu, sd = X.mean(), X.std().replace(0, 1)
+    A, y = ((X - mu) / sd).to_numpy(), tr["target"].to_numpy(float)
+    w = np.linalg.solve(A.T @ A + lam * np.eye(A.shape[1]), A.T @ (y - y.mean()))
+    return {"med": med, "mu": mu, "sd": sd, "w": w, "b": y.mean()}
+
+
+def _ridge_terms(r: dict, X: pd.DataFrame) -> np.ndarray:
+    return ((X[FEATURES].astype(float).fillna(r["med"]) - r["mu"]) / r["sd"]).to_numpy() * r["w"]
+
+
+def _bands(models: dict, X: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """Uncalibrated p10/p50/p90 of the blend, and the LightGBM median on its own."""
+    P = np.column_stack([models[q].predict(X[FEATURES]) for q in QUANTILES])
+    P.sort(axis=1)  # guarantee p10 ≤ p50 ≤ p90
+    tree = P[:, 1].copy()
+    ridge = _ridge_terms(models["_ridge"], X).sum(axis=1) + models["_ridge"]["b"]
+    return P + ((ridge - tree) / 2)[:, None], tree
+
+
+def fit(train: pd.DataFrame, around: pd.Timestamp | None = None) -> dict:
     """Quantile models + split-conformal correction (CQR, Romano et al. 2019).
 
     Fit on the earliest 80% of training days, measure how far truth falls outside the
     p10–p90 band on the latest 20%, then refit on everything and widen/narrow the band
-    by that amount so the 80% band really covers ~80%.
+    by that amount so the 80% band really covers ~80%. Errors are far larger in smog season than in
+    the monsoon, so only calibration days within 60 calendar days of `around` count.
     """
     tr = train.dropna(subset=["target"]).sort_values("target_date")
     adj = 0.0
-    if conformal and len(tr) > 300:
+    if len(tr) > 300:
         cut = int(len(tr) * 0.8)
         fit_part, cal = tr.iloc[:cut], tr.iloc[cut:]
+        if around is not None:
+            gap = (cal["target_date"].dt.dayofyear - around.dayofyear).abs()
+            near = cal[np.minimum(gap, 366 - gap) <= 60]
+            cal = near if len(near) >= 60 else cal
         m0 = _fit_raw(fit_part)
-        lo, hi = m0[0.1].predict(cal[FEATURES]), m0[0.9].predict(cal[FEATURES])
+        B, _ = _bands(m0, cal)
+        lo, hi = B[:, 0], B[:, 2]
         scores = np.maximum(lo - cal["target"].to_numpy(), cal["target"].to_numpy() - hi)
         n = len(scores)
         adj = float(np.quantile(scores, min(1.0, np.ceil((n + 1) * 0.8) / n)))
@@ -62,8 +97,7 @@ def _phi(x: np.ndarray) -> np.ndarray:
 
 
 def predict(models, X: pd.DataFrame) -> pd.DataFrame:
-    P = np.column_stack([models[q].predict(X[FEATURES]) for q in QUANTILES])
-    P.sort(axis=1)  # guarantee p10 ≤ p50 ≤ p90
+    P, _ = _bands(models, X)
     adj = models.get("_adj", 0.0)
     p10, p50, p90 = np.minimum(P[:, 0] - adj, P[:, 1]), P[:, 1], np.maximum(P[:, 2] + adj, P[:, 1])
     sigma = np.maximum((p90 - p10) / (2 * Z90), 5.0)
@@ -81,9 +115,9 @@ def importance(models) -> list[dict]:
 
 
 def explain_row(models, row: pd.DataFrame) -> list[dict]:
-    """Per-feature contribution (SHAP) for one forecast, from LightGBM's built-in pred_contrib."""
-    contrib = models[0.5].predict(row[FEATURES], pred_contrib=True)[0]
-    pairs = sorted(zip(FEATURES, contrib[:-1]), key=lambda t: -abs(t[1]))[:6]
+    """Per-feature contribution to one forecast: the average of LightGBM's SHAP values and the ridge terms."""
+    contrib = (models[0.5].predict(row[FEATURES], pred_contrib=True)[0][:-1] + _ridge_terms(models["_ridge"], row)[0]) / 2
+    pairs = sorted(zip(FEATURES, contrib), key=lambda t: -abs(t[1]))[:6]
     return [{"feature": f, "aqi_points": round(float(v))} for f, v in pairs]
 
 
@@ -100,30 +134,17 @@ def backtest(feats: pd.DataFrame) -> pd.DataFrame:
             train = feats[(feats.horizon_h == h) & (feats.target_date < start)]
             if train.target.notna().sum() < 200:
                 continue
-            models = fit(train)
+            models = fit(train, around=start + (end - start) / 2)
             th = test[test.horizon_h == h]
             pred = predict(models, th)
             clim = _climatology(train, th)
             out.append(pd.concat([th[["issue_date", "target_date", "horizon_h", "target", "aqi_0"]], pred], axis=1)
-                       .assign(season=y, climatology=clim, ridge=ridge_fit_predict(train, th)))
+                       .assign(season=y, climatology=clim, lgbm=_bands(models, th)[1].round(),
+                               ridge=np.round(_ridge_terms(models["_ridge"], th).sum(axis=1) + models["_ridge"]["b"])))
     bt = pd.concat(out, ignore_index=True) if out else pd.DataFrame()
     if len(bt):
         bt = bt.rename(columns={"target": "actual", "aqi_0": "persistence"})
     return bt
-
-
-def ridge_fit_predict(train: pd.DataFrame, test: pd.DataFrame, lam: float = 10.0) -> np.ndarray:
-    """Linear challenger for the model arena: standardised ridge regression, closed form."""
-    tr = train.dropna(subset=["target"])
-    Xtr, Xte = tr[FEATURES].astype(float), test[FEATURES].astype(float)
-    med = Xtr.median()
-    Xtr, Xte = Xtr.fillna(med), Xte.fillna(med)
-    mu, sd = Xtr.mean(), Xtr.std().replace(0, 1)
-    A, B = ((Xtr - mu) / sd).to_numpy(), ((Xte - mu) / sd).to_numpy()
-    y = tr["target"].to_numpy(float)
-    ym = y.mean()
-    w = np.linalg.solve(A.T @ A + lam * np.eye(A.shape[1]), A.T @ (y - ym))
-    return np.round(B @ w + ym)
 
 
 def _climatology(train: pd.DataFrame, test: pd.DataFrame) -> np.ndarray:
@@ -218,7 +239,7 @@ def live_forecast(feats: pd.DataFrame) -> tuple[pd.DataFrame, dict, dict]:
     rows, expl, imps = [], {}, {}
     for h in sorted(feats.horizon_h.unique()):
         fh = feats[feats.horizon_h == h]
-        models = fit(fh)
+        models = fit(fh, around=latest)
         x = fh[fh.issue_date == latest]
         if not len(x):
             continue
@@ -228,7 +249,7 @@ def live_forecast(feats: pd.DataFrame) -> tuple[pd.DataFrame, dict, dict]:
         expl[int(h)] = explain_row(models, x)
         imps[int(h)] = importance(models)
         for q, m in models.items():
-            if q == "_adj":
+            if isinstance(q, str):
                 continue
             m.booster_.save_model((MODEL_DIR / f"h{int(h)}_q{int(q * 100)}.txt").as_posix())
     return pd.concat(rows, ignore_index=True), expl, imps

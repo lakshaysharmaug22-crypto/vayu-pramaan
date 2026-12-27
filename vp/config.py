@@ -26,9 +26,9 @@ NW_DIR_MIN, NW_DIR_MAX = 270, 340
 # Seasons
 HISTORY_START = "2017-01-01"
 SEASON_MONTHS = (10, 11)          # Oct-Nov burning season
-BACKTEST_SEASONS = list(range(2019, 2026))
-# Lead time counts from the latest verified observation. The public archive lags 1-3 days, so the
-# model trains out to 6 days and the site shows the first three targets that are still in the future.
+BACKTEST_SEASONS = list(range(2019, 2027))
+# Lead time counts from the latest observed day (yesterday, when CPCB's bulletin is in), so the next
+# three days are 48, 72 and 96 h ahead. The longer leads cover days when no fresh reading arrives.
 HORIZONS_H = (24, 48, 72, 96, 120, 144)
 
 # CPCB AQI categories and GRAP stages (CAQM)
@@ -41,7 +41,12 @@ SEVERE = 400
 # Festival calendar (Diwali dates) for the festival feature + finding
 DIWALI = {2017: "2017-10-19", 2018: "2018-11-07", 2019: "2019-10-27", 2020: "2020-11-14",
           2021: "2021-11-04", 2022: "2022-10-24", 2023: "2023-11-12", 2024: "2024-10-31",
-          2025: "2025-10-20", 2026: "2026-11-08"}
+          2025: "2025-10-20", 2026: "2026-11-08", 2027: "2027-10-29"}
+
+# CPCB's own city AQI (daily 4 PM bulletin) is the truth from this date on. Earlier years are rebuilt
+# from station data the same way: 24 hours ending 4 PM.
+OFFICIAL_START = "2026-01-01"
+AQI_DAY_SHIFT_H = 8  # 16:00 -> next midnight, so an "AQI day" ends at 4 PM
 
 # Stations used for the city average (CPCB method: mean of station AQIs)
 MIN_STATIONS_PER_DAY = 5

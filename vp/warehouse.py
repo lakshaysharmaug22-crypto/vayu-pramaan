@@ -1,7 +1,8 @@
 """Stages 2-3 · Validate + Transform, all in DuckDB.
 
 Raw parquet -> raw_* tables -> contract checks -> curated daily tables -> agent views.
-AQI follows the CPCB method: 24h mean PM2.5 and PM10 -> sub-indices -> station AQI = max;
+City AQI is CPCB's own bulletin figure where we have it (from 2026). Earlier years follow the same
+method on station data: 24h mean PM2.5 and PM10 ending 4 PM -> sub-indices -> station AQI = max;
 city AQI = mean of station AQIs (stations with ≥16 valid hours).
 PM2.5 and PM10 dominate Delhi's winter AQI; other pollutants are not in the station exports,
 which the README states.
@@ -64,11 +65,27 @@ def _glob(source: str) -> str | None:
 
 def load_raw(con, res) -> dict[str, int]:
     counts = {}
+    con.execute("set threads = 1")  # row order and float sums depend on it; keep reruns identical
+    g = _glob("official")
+    con.execute(f"""create or replace table raw_official as
+        select date::date date, aqi::int aqi, stations::int stations, stations_total::int stations_total
+        from read_parquet('{g}') where aqi is not null order by date""" if g else
+                "create or replace table raw_official (date date, aqi int, stations int, stations_total int)")
     g = _glob("fires")
+    # Days a file really covers. Outside them the fire count is unknown, which is not the same as zero.
+    con.execute(f"""create or replace table fires_cover as
+        with f as (select filename, min(date)::date lo, max(date)::date hi,
+                          regexp_extract(filename, 'live_(\\d{{8}})', 1) live, regexp_extract(filename, 'hist_(\\d{{4}})', 1) hist
+                   from read_parquet('{g}', union_by_name=true, filename=true) group by filename),
+             s as (select case when live <> '' then strptime(live, '%Y%m%d')::date - 6 when hist <> '' then make_date(hist::int, 1, 1) else lo end lo,
+                          case when live <> '' then strptime(live, '%Y%m%d')::date when hist <> '' then make_date(hist::int, 12, 31) else hi end hi from f)
+        select distinct unnest(range(lo::timestamp, hi::timestamp + interval 1 day, interval 1 day))::date as date from s""" if g else
+                "create or replace table fires_cover (date date)")
     con.execute(f"""create or replace table raw_fires as
         select distinct on (date, time_utc, round(lat,4), round(lon,4), satellite) *
         from {f"read_parquet('{g}', union_by_name=true)" if g else
-              "(select null::date date, null::varchar time_utc, null::double lat, null::double lon, null::double frp, null::varchar confidence, null::varchar satellite, null::varchar state where false)"}""")
+              "(select null::date date, null::varchar time_utc, null::double lat, null::double lon, null::double frp, null::varchar confidence, null::varchar satellite, null::varchar state where false)"}
+        order by date, time_utc, round(lat,4), round(lon,4), satellite, frp, lat, lon""")
     g = _glob("aqi")
     has_aqi = bool(g) and "aqi" in set(con.execute(f"describe select * from read_parquet('{g}', union_by_name=true)").df().column_name)
     aqi_expr = "avg(aqi)::double" if has_aqi else "null::double"
@@ -90,7 +107,7 @@ def load_raw(con, res) -> dict[str, int]:
         select kind, issued::date issued, ts::timestamp ts, pm25::double pm25, pm10::double pm10
         from read_parquet('{g}', union_by_name=true) order by all""" if g else
                 "create or replace table raw_cams (kind varchar, issued date, ts timestamp, pm25 double, pm10 double)")
-    for t in ("raw_fires", "raw_aqi", "raw_weather", "raw_cams"):
+    for t in ("raw_official", "raw_fires", "raw_aqi", "raw_weather", "raw_cams"):
         counts[t] = scalar(con, f"select count(*) from {t}")
     res.rows_out = sum(counts.values())
     return counts
@@ -98,6 +115,10 @@ def load_raw(con, res) -> dict[str, int]:
 
 # ---- contracts ----
 CONTRACTS = {
+    "raw_official": [
+        ("AQI within 1–500", "select count(*) from raw_official where aqi < 1 or aqi > 500", 0, "error"),
+        ("one figure per day", "select count(*) - count(distinct date) from raw_official", 0, "error"),
+    ],
     "raw_aqi": [
         ("pm25 within 0–1500 µg/m³", "select count(*) from raw_aqi where pm25 < 0 or pm25 > 1500", 0, "warn"),
         ("pm10 within 0–2000 µg/m³", "select count(*) from raw_aqi where pm10 < 0 or pm10 > 2000", 0, "warn"),
@@ -146,20 +167,25 @@ def freshness_check(con, table: str, col: str, max_age_days: int) -> Check:
 TRANSFORMS = {
     "station_daily": """
         create or replace table station_daily as
-        select station, ts::date as date,
+        select station, (ts + interval 8 hour)::date as date,  -- the 24 hours ending 4 PM, as CPCB reports it
                avg(pm25) pm25, avg(pm10) pm10, greatest(count(pm25), count(aqi)) as hours,
                case when count(pm25) >= 16 then greatest(si_pm25(avg(pm25)), coalesce(si_pm10(avg(pm10)), 0))
                     else avg(aqi) end aqi,
                case when count(pm25) >= 16 then 'concentrations' else 'cpcb_hourly_aqi' end as method
         from raw_aqi group by 1, 2 having count(pm25) >= 16 or count(aqi) >= 16""",
-    # City AQI = mean of station AQIs on days with enough stations. On days with too few stations
-    # (recent days served by a single open-archive station), each station is scaled by its median
-    # ratio to the city AQI over days both existed, and the day is flagged proxy = true.
+    # City AQI, best source first: CPCB's bulletin, then the mean of station AQIs on days with enough
+    # stations. If neither exists, the few stations we have are scaled by their median ratio to the
+    # city AQI and the day is flagged proxy = true (an estimate, off by about 40 points in 2026).
     "aqi_daily": f"""
         create or replace table aqi_daily as
-        with full_days as (
-            select date, avg(aqi) aqi, avg(pm25) pm25, avg(pm10) pm10, count(*) n
-            from station_daily group by date having count(*) >= {C.MIN_STATIONS_PER_DAY}),
+        with pm as (select date, avg(pm25) pm25, avg(pm10) pm10 from station_daily group by date),
+        full_days as (
+            select o.date, o.aqi::double aqi, pm.pm25, pm.pm10, o.stations n, 'cpcb_bulletin' src
+            from raw_official o left join pm using (date)
+            union all
+            select date, avg(aqi), avg(pm25), avg(pm10), count(*), 'stations'
+            from station_daily where date not in (select date from raw_official)
+            group by date having count(*) >= {C.MIN_STATIONS_PER_DAY}),
         ratio as (
             select s.station, median(f.aqi / nullif(s.aqi, 0)) r
             from station_daily s join full_days f using (date) group by s.station having count(*) >= 60),
@@ -168,9 +194,9 @@ TRANSFORMS = {
             from station_daily s join ratio r using (station)
             where s.date not in (select date from full_days) group by s.date)
         select date, round(aqi)::int aqi, round(pm25, 1) pm25, round(pm10, 1) pm10, n n_stations, false proxy,
-               aqi_band(aqi) band, grap_stage(aqi) grap from full_days
+               aqi_band(aqi) band, grap_stage(aqi) grap, src as source from full_days
         union all
-        select date, round(aqi)::int, round(pm25, 1), round(pm10, 1), n, true, aqi_band(aqi), grap_stage(aqi) from proxy_days
+        select date, round(aqi)::int, round(pm25, 1), round(pm10, 1), n, true, aqi_band(aqi), grap_stage(aqi), 'estimate' from proxy_days
         order by date""",
     "aqi_hourly_city": """
         create or replace table aqi_hourly_city as
@@ -182,11 +208,12 @@ TRANSFORMS = {
             (select coalesce(min(date), current_date) from raw_fires)::timestamp,
             (select coalesce(max(date), current_date) from raw_fires)::timestamp + interval 1 day, interval 1 day))
         select d.date,
-               count(f.lat) fires,
-               count(f.lat) filter (where f.state = 'Punjab') fires_punjab,
-               count(f.lat) filter (where f.state = 'Haryana') fires_haryana,
-               round(coalesce(sum(f.frp), 0), 1) frp_sum
-        from d left join raw_fires f on f.date = d.date group by d.date order by d.date""",
+               case when known then n end fires, case when known then pb end fires_punjab,
+               case when known then hr end fires_haryana, case when known then frp end frp_sum
+        from (select d.date, count(f.lat) n, count(f.lat) filter (where f.state = 'Punjab') pb,
+                     count(f.lat) filter (where f.state = 'Haryana') hr, round(coalesce(sum(f.frp), 0), 1) frp,
+                     count(f.lat) > 0 or d.date in (select date from fires_cover) known
+              from d left join raw_fires f on f.date = d.date group by d.date) d order by d.date""",
     "wind_daily": f"""
         create or replace table wind_daily as
         select ts::date date,
@@ -216,7 +243,7 @@ TRANSFORMS = {
 }
 
 VIEWS = """
-create or replace view v_aqi_daily as select date, aqi, pm25, pm10, band, grap, n_stations, proxy from aqi_daily;
+create or replace view v_aqi_daily as select date, aqi, pm25, pm10, band, grap, n_stations, proxy, source from aqi_daily;
 create or replace view v_station_daily as select * from station_daily;
 create or replace view v_fires_upwind as select * from fires_daily;
 create or replace view v_wind_daily as select * from wind_daily;
@@ -225,7 +252,6 @@ create or replace view v_cams_daily as select date, aqi as aqi_equiv, pm25, pm10
 
 
 def transform(con, name: str) -> int:
-    con.execute("set threads = 1")  # parallel float sums are not order-stable; keep reruns identical
     con.execute(TRANSFORMS[name])
     return scalar(con, f"select count(*) from {name}")
 

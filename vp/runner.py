@@ -70,7 +70,7 @@ class Run:
                 "duration_s": round(sum(s.duration_s for s in ss), 2),
                 "rows_out": int(sum(int(s.rows_out or 0) for s in ss)),
                 "checks_total": sum(len(s.checks) for s in ss),
-                "checks_passed": sum(c.passed for s in ss for c in s.checks),
+                "checks_passed": sum(bool(c.passed) for s in ss for c in s.checks),
             }
         return by_stage
 

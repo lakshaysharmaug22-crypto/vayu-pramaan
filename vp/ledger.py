@@ -142,7 +142,7 @@ def proofs_for_site(limit_blocks: int = 30) -> list[dict]:
 
 
 def grade(con) -> pd.DataFrame:
-    """Join committed forecasts to settled truth (≥ 2 days old, CPCB data gets revised)."""
+    """Join committed forecasts to settled truth: CPCB's bulletin figure, or an estimate at least 2 days old."""
     e = load_entries()
     if not len(e):
         return pd.DataFrame()
@@ -151,7 +151,7 @@ def grade(con) -> pd.DataFrame:
         select l.source, l.issue_date::date issue_date, l.target_date::date target_date, l.horizon_h,
                l.p10, l.p50, l.p90, l.p_severe, a.aqi actual,
                abs(l.p50 - a.aqi) abs_err, (a.aqi between l.p10 and l.p90) in_band,
-               a.aqi > 400 severe, l.p_severe >= 0.5 warned
+               a.aqi > 400 severe, l.p_severe >= 0.5 warned, a.source truth
         from ledger_entries l join aqi_daily a on a.date = l.target_date::date
-        where l.target_date::date <= current_date - 2
+        where a.source = 'cpcb_bulletin' or l.target_date::date <= current_date - 2
         order by target_date, source, horizon_h""").df()
