@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from . import config as C, ledger, model
+from . import config as C, ledger, model, warehouse
 from .features import FEATURES
 
 # ---- what-if ----
@@ -211,7 +211,7 @@ def lineage(con, run) -> dict:
     for nid, label, layer in LINEAGE["nodes"]:
         n = {"id": nid, "label": label, "layer": layer}
         if nid in tables:
-            n["rows"] = int(con.execute(f"select count(*) from {nid}").fetchone()[0])
+            n["rows"] = int(warehouse.scalar(con, f"select count(*) from {nid}"))
             n["columns"] = con.execute(f"select column_name, data_type from information_schema.columns where table_name='{nid}' "
                                        "order by ordinal_position").df().to_dict("records")
         st = steps.get(STEP_FOR.get(nid, nid))

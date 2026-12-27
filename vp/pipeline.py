@@ -62,14 +62,15 @@ def run(mode: str = "daily", synthetic: bool = False, commit_ledger: bool = True
                 r.freshness = ingest.latest_ts(df, "ts")
         if not synthetic:  # daily feeds (also run after a history backfill)
             with R.step("ingest", "fires · FIRMS live 7-day") as r:
-                df = ingest.fires_live(r); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "date")
+                df = ingest.live_or_recent(r, ingest.fires_live, "fires", "live"); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "date")
             with R.step("ingest", "station AQI · OpenAQ recent") as r:
-                df = ingest.aqi_openaq_recent(r); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "ts")
+                df = ingest.live_or_recent(r, ingest.aqi_openaq_recent, "aqi", "openaq_recent"); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "ts")
             with R.step("ingest", "weather · Open-Meteo forecast") as r:
-                df = ingest.weather_forecast(r); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "ts")
+                df = ingest.live_or_recent(r, ingest.weather_forecast, "weather", "forecast"); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "ts")
             with R.step("ingest", "CAMS · 5-day forecast snapshot") as r:
-                df = ingest.cams_forecast(r); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "ts")
-                ctx["cams_fc"] = df
+                df = ingest.live_or_recent(r, ingest.cams_forecast, "cams", "forecast"); r.rows_out = len(df); r.freshness = ingest.latest_ts(df, "ts")
+                if all(c.passed for c in r.checks):  # only today's CAMS run is committed next to ours
+                    ctx["cams_fc"] = df
 
     con = warehouse.connect()
 
@@ -94,7 +95,7 @@ def run(mode: str = "daily", synthetic: bool = False, commit_ledger: bool = True
             r.rows_out = warehouse.transform(con, name)
             if name == "aqi_daily":
                 r.checks.append(Check("≥ 365 city-days", r.rows_out >= 365, f"days={r.rows_out}", "error"))
-                r.freshness = str(con.execute("select max(date) from aqi_daily").fetchone()[0])
+                r.freshness = str(warehouse.scalar(con, "select max(date) from aqi_daily"))
     with R.step("transform", "agent views") as r:
         warehouse.create_views(con)
 
@@ -163,7 +164,7 @@ def run(mode: str = "daily", synthetic: bool = False, commit_ledger: bool = True
             for x in cd.itertuples():
                 h = (pd.Timestamp(x.date) - pd.Timestamp(str(cams.issued.iloc[0])[:10])).days * 24
                 if str(x.date) in targets:
-                    aqi = con.execute("select round(greatest(si_pm25(?), coalesce(si_pm10(?),0)))", [x.pm25, x.pm10]).fetchone()[0]
+                    aqi = warehouse.scalar(con, "select round(greatest(si_pm25(?), coalesce(si_pm10(?),0)))", [x.pm25, x.pm10])
                     rows.append({"source": "cams", "issue_date": run_date, "target_date": str(x.date),
                                  "horizon_h": h, "p50": float(aqi)})
         if commit_ledger:

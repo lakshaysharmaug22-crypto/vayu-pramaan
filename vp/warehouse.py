@@ -23,6 +23,15 @@ def connect(read_only: bool = False) -> duckdb.DuckDBPyConnection:
     return con
 
 
+def scalar(con, sql: str, params: list | None = None):
+    """First column of the first row, with the result fully read.
+
+    DuckDB 2 refuses register() while an earlier result is still open, and fetchone() leaves it open.
+    """
+    rows = con.execute(sql, params).fetchall() if params else con.execute(sql).fetchall()
+    return rows[0][0] if rows else None
+
+
 MACROS = """
 create or replace macro si_pm25(c) as case
   when c is null then null
@@ -82,7 +91,7 @@ def load_raw(con, res) -> dict[str, int]:
         from read_parquet('{g}', union_by_name=true) order by all""" if g else
                 "create or replace table raw_cams (kind varchar, issued date, ts timestamp, pm25 double, pm10 double)")
     for t in ("raw_fires", "raw_aqi", "raw_weather", "raw_cams"):
-        counts[t] = con.execute(f"select count(*) from {t}").fetchone()[0]
+        counts[t] = scalar(con, f"select count(*) from {t}")
     res.rows_out = sum(counts.values())
     return counts
 
@@ -118,7 +127,7 @@ def run_contracts(con, table: str) -> list[Check]:
     checks = []
     for name, sql, ok_max, sev in CONTRACTS[table]:
         try:
-            v = con.execute(sql).fetchone()[0] or 0
+            v = scalar(con, sql) or 0
             checks.append(Check(name, v <= ok_max, f"violations={max(v, 0)}", sev))
         except Exception as e:
             checks.append(Check(name, False, f"query failed: {e}", sev))
@@ -126,10 +135,10 @@ def run_contracts(con, table: str) -> list[Check]:
 
 
 def freshness_check(con, table: str, col: str, max_age_days: int) -> Check:
-    latest = con.execute(f"select max({col})::date from {table}").fetchone()[0]
+    latest = scalar(con, f"select max({col})::date from {table}")
     if latest is None:
         return Check(f"{table} fresh within {max_age_days}d", False, "empty", "warn")
-    age = con.execute(f"select current_date - '{latest}'::date").fetchone()[0]
+    age = scalar(con, f"select current_date - '{latest}'::date")
     return Check(f"{table} fresh within {max_age_days}d", age <= max_age_days, f"latest={latest} age={age}d", "warn")
 
 
@@ -218,7 +227,7 @@ create or replace view v_cams_daily as select date, aqi as aqi_equiv, pm25, pm10
 def transform(con, name: str) -> int:
     con.execute("set threads = 1")  # parallel float sums are not order-stable; keep reruns identical
     con.execute(TRANSFORMS[name])
-    return con.execute(f"select count(*) from {name}").fetchone()[0]
+    return scalar(con, f"select count(*) from {name}")
 
 
 def create_views(con):
