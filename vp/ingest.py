@@ -131,7 +131,7 @@ def fires_live(res) -> pd.DataFrame:
     frames = []
     for sat, url in FIRMS_LIVE:
         try:
-            frames.append(_normalise_fires(pd.read_csv(io.StringIO(_get(url).text)), sat))
+            frames.append(_normalise_fires(pd.read_csv(io.StringIO(_get(url, tries=3, timeout=30).text)), sat))
         except Exception as e:  # one satellite failing should not kill the run
             res.notes += f"{sat} live feed failed: {e}. "
     if not frames:

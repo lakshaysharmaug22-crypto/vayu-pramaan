@@ -39,8 +39,7 @@ jobs:
         continue-on-error: true
         run: |
           pip install opentimestamps-client
-          f=$(ls -t ledger/entries/*.jsonl | head -1)
-          ots stamp "$f"
+          for f in ledger/entries/*.jsonl; do [ -e "$f.ots" ] || ots stamp "$f"; done
           for p in ledger/entries/*.ots; do ots upgrade "$p" || true; done
 
       - name: Commit ledger + site data
