@@ -13,6 +13,7 @@ from vp import agent, ledger, warehouse
 def tmp_ledger(tmp_path, monkeypatch):
     monkeypatch.setattr(ledger, "ENTRIES", tmp_path / "entries")
     monkeypatch.setattr(ledger, "CHAIN", tmp_path / "chain.jsonl")
+    monkeypatch.setattr(ledger, "today_ist", lambda: "2026-09-30")  # fixed clock: the dates below stay in the future
     (tmp_path / "entries").mkdir()
     return tmp_path
 
@@ -125,3 +126,34 @@ def test_ledger_refuses_past_targets(tmp_path):
     past = {"source": "vayu", "issue_date": "2020-01-01", "target_date": "2020-01-02", "horizon_h": 24, "p50": 100.0}
     with pytest.raises(RuntimeError, match="not in the future"):
         ledger.commit([past], "2020-01-01", "test")
+
+
+def test_grade_after_scalar_query(tmp_ledger):
+    """DuckDB 2 rejects register() while an earlier result is open; this broke the daily run."""
+    ledger.commit(rows("2026-10-01"), "2026-10-01", "x")
+    con = duckdb.connect()
+    con.execute(warehouse.MACROS)
+    con.execute("create table aqi_daily as select date '2026-10-01' as date, 360 as aqi")
+    assert warehouse.scalar(con, "select si_pm25(?)", [60]) == 100
+    assert len(ledger.grade(con)) == 3
+
+
+@pytest.mark.parametrize("age,ok", [(1, True), (3, True), (4, False)])
+def test_feed_outage_uses_recent_snapshot_only(tmp_path, monkeypatch, age, ok):
+    from datetime import date, timedelta
+    import pandas as pd
+    from vp import config, ingest
+    from vp.runner import Run
+    monkeypatch.setattr(config, "RAW", tmp_path)
+    (tmp_path / "weather").mkdir()
+    pd.DataFrame({"x": [1]}).to_parquet(tmp_path / "weather" / f"forecast_{date.today() - timedelta(days=age):%Y%m%d}.parquet")
+    pd.DataFrame({"x": [1, 2]}).to_parquet(tmp_path / "weather" / "hist_delhi_2026.parquet")
+
+    def down(res):
+        raise RuntimeError("HTTP 429")
+
+    run = Run("daily")
+    with run.step("ingest", "weather") as r:
+        r.rows_out = len(ingest.live_or_recent(r, down, "weather", "forecast"))
+    assert run.steps[0].status == ("warn" if ok else "failed")
+    assert run.failed is not ok

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import config as C, ledger
+from . import config as C, ledger, warehouse
 from .runner import RUNS_DIR
 
 OUT = C.SITE_DATA
@@ -80,7 +80,7 @@ def write_all(ctx: dict, run) -> int:
         where month(a.date) in (9, 10, 11, 12) order by a.date""").df()))
 
     # real detections for the season replay: latest Oct–Nov with fires, up to 220 per day
-    yr = con.execute("select max(year(date)) from raw_fires where month(date) in (10, 11)").fetchone()[0]
+    yr = warehouse.scalar(con, "select max(year(date)) from raw_fires where month(date) in (10, 11)")
     pts = con.execute(f"""select date, round(lat, 3) lat, round(lon, 3) lon, state from raw_fires
         where year(date) = {yr or 0} and month(date) in (10, 11)
         qualify row_number() over (partition by date order by hash(lat, lon)) <= 220 order by date""").df()

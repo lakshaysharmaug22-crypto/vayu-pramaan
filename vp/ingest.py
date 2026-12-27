@@ -35,9 +35,13 @@ SESSION = requests.Session()
 SESSION.headers.update(UA)
 
 
-def _get(url: str, params: dict | None = None, tries: int = 3, timeout: int = 60) -> requests.Response:
+RETRY_WAIT = (5, 20, 60)  # seconds; the free APIs rate-limit per minute, so quick retries are wasted
+
+
+def _get(url: str, params: dict | None = None, tries: int = 4, timeout: int = 60) -> requests.Response:
     last = None
     for i in range(tries):
+        wait = RETRY_WAIT[min(i, len(RETRY_WAIT) - 1)]
         try:
             r = SESSION.get(url, params=params, timeout=timeout)
             if r.status_code == 200:
@@ -45,9 +49,13 @@ def _get(url: str, params: dict | None = None, tries: int = 3, timeout: int = 60
             last = RuntimeError(f"HTTP {r.status_code} for {r.url}: {r.text[:200]}")
             if r.status_code in (400, 401, 403, 404):
                 break  # not worth retrying
+            after = r.headers.get("retry-after", "")
+            if after.isdigit():
+                wait = min(max(wait, int(after)), 120)
         except requests.RequestException as e:
             last = e
-        time.sleep(2 ** i)
+        if i < tries - 1:
+            time.sleep(wait)
     raise last  # type: ignore[misc]
 
 
@@ -61,6 +69,30 @@ def _save(df: pd.DataFrame, source: str, name: str) -> Path:
     path = _out(source) / f"{name}.parquet"
     df.to_parquet(path, index=False)
     return path
+
+
+SNAPSHOT_MAX_AGE = 3  # days
+
+
+def live_or_recent(res, fetch, source: str, prefix: str) -> pd.DataFrame:
+    """Fetch a daily feed. If the provider is down, reuse our last snapshot when it is at most
+    SNAPSHOT_MAX_AGE days old and mark the step as a warning; with nothing that recent, the step fails."""
+    try:
+        return fetch(res)
+    except Exception as e:
+        snaps = []
+        for p in (C.RAW / source).glob(f"{prefix}_*.parquet"):
+            m = re.fullmatch(rf"{prefix}_(\d{{8}})", p.stem)
+            if m:
+                snaps.append((datetime.strptime(m.group(1), "%Y%m%d").date(), p))
+        day, path = max(snaps, default=(date.min, None))
+        age = (date.today() - day).days
+        if path is None or age > SNAPSHOT_MAX_AGE:
+            raise
+        print(f"{source}: live feed failed ({str(e)[:200]}); using the {day} snapshot", flush=True)
+        res.checks.append(Check("live feed reachable", False, f"using {day} snapshot, {age}d old", "warn"))
+        res.notes += f"live feed failed: {str(e)[:200]}. "
+        return pd.read_parquet(path)
 
 
 # ---- fires ----
