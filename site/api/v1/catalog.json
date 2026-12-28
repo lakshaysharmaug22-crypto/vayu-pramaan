@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-27T12:56:10+00:00",
+ "generated_at": "2026-12-28T07:16:51+00:00",
  "datasets": [
   {
    "id": "aqi/daily",
@@ -8,8 +8,8 @@
    "description": "24 hours to 4 PM IST. source says where each figure comes from: cpcb_bulletin (official), stations (mean of station AQIs, 2017-2025) or estimate.",
    "source": "CPCB bulletin; CPCB via OpenCity / OpenAQ",
    "cadence": "daily",
-   "rows": 3610,
-   "freshness": "2026-12-26",
+   "rows": 3611,
+   "freshness": "2026-12-27",
    "schema": [
     {
      "column_name": "date",
@@ -44,7 +44,7 @@
      "column_type": "VARCHAR"
     }
    ],
-   "bytes": 454512,
+   "bytes": 454740,
    "license": "Open data; attribute the original source"
   },
   {
@@ -126,8 +126,8 @@
    "description": "Delhi wind, northwest-wind share (Delhi and Ludhiana), mixing height, temperature, humidity, rain.",
    "source": "Open-Meteo",
    "cadence": "daily",
-   "rows": 3651,
-   "freshness": "2026-12-30",
+   "rows": 3652,
+   "freshness": "2026-12-31",
    "schema": [
     {
      "column_name": "date",
@@ -170,7 +170,7 @@
      "column_type": "DOUBLE"
     }
    ],
-   "bytes": 572692,
+   "bytes": 572851,
    "license": "Open data; attribute the original source"
   },
   {
@@ -211,9 +211,9 @@
    "source": "Vayu Pramaan",
    "cadence": "daily",
    "rows": null,
-   "freshness": "2026-12-27",
+   "freshness": "2026-12-28",
    "schema": [],
-   "bytes": 458,
+   "bytes": 636,
    "license": "Open data"
   },
   {
@@ -224,9 +224,9 @@
    "source": "Vayu Pramaan",
    "cadence": "daily",
    "rows": null,
-   "freshness": "2026-12-27",
+   "freshness": "2026-12-28",
    "schema": [],
-   "bytes": 15165,
+   "bytes": 16265,
    "license": "Open data"
   },
   {
@@ -237,9 +237,9 @@
    "source": "Vayu Pramaan",
    "cadence": "daily",
    "rows": null,
-   "freshness": "2026-12-27",
+   "freshness": "2026-12-28",
    "schema": [],
-   "bytes": 5438,
+   "bytes": 5434,
    "license": "Open data"
   }
  ]
