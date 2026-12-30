@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-29T07:36:33+00:00",
+ "generated_at": "2026-12-30T07:04:03+00:00",
  "datasets": [
   {
    "id": "aqi/daily",
@@ -8,8 +8,8 @@
    "description": "24 hours to 4 PM IST. source says where each figure comes from: cpcb_bulletin (official), stations (mean of station AQIs, 2017-2025) or estimate.",
    "source": "CPCB bulletin; CPCB via OpenCity / OpenAQ",
    "cadence": "daily",
-   "rows": 3612,
-   "freshness": "2026-12-28",
+   "rows": 3613,
+   "freshness": "2026-12-29",
    "schema": [
     {
      "column_name": "date",
@@ -44,7 +44,7 @@
      "column_type": "VARCHAR"
     }
    ],
-   "bytes": 454868,
+   "bytes": 454997,
    "license": "Open data; attribute the original source"
   },
   {
@@ -92,8 +92,8 @@
    "description": "VIIRS detections in Punjab and Haryana, split by state. Null means no data for that day, not zero fires.",
    "source": "NASA FIRMS",
    "cadence": "daily",
-   "rows": 3649,
-   "freshness": "2026-12-28",
+   "rows": 3650,
+   "freshness": "2026-12-29",
    "schema": [
     {
      "column_name": "date",
@@ -116,7 +116,7 @@
      "column_type": "DOUBLE"
     }
    ],
-   "bytes": 312902,
+   "bytes": 312986,
    "license": "Open data; attribute the original source"
   },
   {
@@ -126,8 +126,8 @@
    "description": "Delhi wind, northwest-wind share (Delhi and Ludhiana), mixing height, temperature, humidity, rain.",
    "source": "Open-Meteo",
    "cadence": "daily",
-   "rows": 3653,
-   "freshness": "2027-01-01",
+   "rows": 3654,
+   "freshness": "2027-01-02",
    "schema": [
     {
      "column_name": "date",
@@ -170,7 +170,7 @@
      "column_type": "DOUBLE"
     }
    ],
-   "bytes": 573006,
+   "bytes": 573166,
    "license": "Open data; attribute the original source"
   },
   {
@@ -211,9 +211,9 @@
    "source": "Vayu Pramaan",
    "cadence": "daily",
    "rows": null,
-   "freshness": "2026-12-29",
+   "freshness": "2026-12-30",
    "schema": [],
-   "bytes": 637,
+   "bytes": 638,
    "license": "Open data"
   },
   {
@@ -224,9 +224,9 @@
    "source": "Vayu Pramaan",
    "cadence": "daily",
    "rows": null,
-   "freshness": "2026-12-29",
+   "freshness": "2026-12-30",
    "schema": [],
-   "bytes": 17366,
+   "bytes": 18467,
    "license": "Open data"
   },
   {
@@ -237,7 +237,7 @@
    "source": "Vayu Pramaan",
    "cadence": "daily",
    "rows": null,
-   "freshness": "2026-12-29",
+   "freshness": "2026-12-30",
    "schema": [],
    "bytes": 5434,
    "license": "Open data"
