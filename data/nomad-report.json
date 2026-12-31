@@ -1,14 +1,14 @@
 {
  "status": "complete",
  "run_id": "scan",
- "finished": "2026-12-30T07:10:16+00:00",
+ "finished": "2026-12-31T07:18:04+00:00",
  "target_url": "https://vayu-pramaan.vercel.app",
- "commit": "9333a4f40a5b4c16c02f3fd69f5ff8feb46a3d19",
+ "commit": "50c23da75ae1de5259fa072e33643aba13bc3331",
  "verdict": "ship",
- "duration_s": 334,
+ "duration_s": 547,
  "stats": {
   "steps": 45,
-  "states": 2,
+  "states": 3,
   "edges": 45,
   "bugs": 1,
   "tierCounts": {
@@ -23,9 +23,9 @@
    "failed": 0
   },
   "llmCalls": 0,
-  "elapsedMs": 295405,
-  "stepP50Ms": 5089,
-  "stepP95Ms": 6685
+  "elapsedMs": 320045,
+  "stepP50Ms": 5645,
+  "stepP95Ms": 7914
  },
  "bugs": [
   {
@@ -37,11 +37,11 @@
    "confirmations": "0/3",
    "foundAtStep": 1,
    "url": "https://vayu-pramaan.vercel.app/",
-   "message": "GET /elevation-tiles-prod/terrarium/9/366/212.png failed: net::ERR_ABORTED",
+   "message": "GET /elevation-tiles-prod/terrarium/9/367/209.png failed: net::ERR_ABORTED",
    "steps": [
     "Open https://vayu-pramaan.vercel.app/",
     "Click \u201cSearch\u201d",
-    "Observe: GET /elevation-tiles-prod/terrarium/9/366/212.png failed: net::ERR_ABORTED"
+    "Observe: GET /elevation-tiles-prod/terrarium/9/367/209.png failed: net::ERR_ABORTED"
    ]
   }
  ],
@@ -395,6 +395,16 @@
    "bugs": 1,
    "duration_s": 334,
    "commit": "9333a4f40a5b4c16c02f3fd69f5ff8feb46a3d19"
+  },
+  {
+   "run_id": "scan",
+   "finished": "2026-12-31T07:18:04+00:00",
+   "verdict": "ship",
+   "steps": 45,
+   "states": 3,
+   "bugs": 1,
+   "duration_s": 547,
+   "commit": "50c23da75ae1de5259fa072e33643aba13bc3331"
   }
  ]
 }
