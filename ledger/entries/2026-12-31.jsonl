@@ -1,0 +1,6 @@
+{"horizon_h":48,"issue_date":"2026-12-31","model_version":"45cac76","obs_date":"2026-12-30","p10":209.0,"p50":282.0,"p90":378.0,"p_severe":0.037,"source":"vayu","target_date":"2027-01-01"}
+{"horizon_h":72,"issue_date":"2026-12-31","model_version":"45cac76","obs_date":"2026-12-30","p10":211.0,"p50":316.0,"p90":397.0,"p_severe":0.124,"source":"vayu","target_date":"2027-01-02"}
+{"horizon_h":96,"issue_date":"2026-12-31","model_version":"45cac76","obs_date":"2026-12-30","p10":216.0,"p50":324.0,"p90":420.0,"p_severe":0.171,"source":"vayu","target_date":"2027-01-03"}
+{"horizon_h":24,"issue_date":"2026-12-31","model_version":"45cac76","p50":118.0,"source":"cams","target_date":"2027-01-01"}
+{"horizon_h":48,"issue_date":"2026-12-31","model_version":"45cac76","p50":161.0,"source":"cams","target_date":"2027-01-02"}
+{"horizon_h":72,"issue_date":"2026-12-31","model_version":"45cac76","p50":256.0,"source":"cams","target_date":"2027-01-03"}
