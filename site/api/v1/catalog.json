@@ -1,5 +1,5 @@
 {
- "generated_at": "2027-01-01T07:31:06+00:00",
+ "generated_at": "2027-01-02T06:58:24+00:00",
  "datasets": [
   {
    "id": "aqi/daily",
@@ -8,8 +8,8 @@
    "description": "24 hours to 4 PM IST. source says where each figure comes from: cpcb_bulletin (official), stations (mean of station AQIs, 2017-2025) or estimate.",
    "source": "CPCB bulletin; CPCB via OpenCity / OpenAQ",
    "cadence": "daily",
-   "rows": 3615,
-   "freshness": "2026-12-31",
+   "rows": 3616,
+   "freshness": "2027-01-01",
    "schema": [
     {
      "column_name": "date",
@@ -44,7 +44,7 @@
      "column_type": "VARCHAR"
     }
    ],
-   "bytes": 455255,
+   "bytes": 455384,
    "license": "Open data; attribute the original source"
   },
   {
@@ -55,7 +55,7 @@
    "source": "CPCB via OpenCity / OpenAQ",
    "cadence": "daily",
    "rows": 4,
-   "freshness": "2026-12-28",
+   "freshness": "2026-12-29",
    "schema": [
     {
      "column_name": "station",
@@ -82,7 +82,7 @@
      "column_type": "BIGINT"
     }
    ],
-   "bytes": 520,
+   "bytes": 497,
    "license": "Open data; attribute the original source"
   },
   {
@@ -92,8 +92,8 @@
    "description": "VIIRS detections in Punjab and Haryana, split by state. Null means no data for that day, not zero fires.",
    "source": "NASA FIRMS",
    "cadence": "daily",
-   "rows": 3652,
-   "freshness": "2026-12-31",
+   "rows": 3653,
+   "freshness": "2027-01-01",
    "schema": [
     {
      "column_name": "date",
@@ -116,7 +116,7 @@
      "column_type": "DOUBLE"
     }
    ],
-   "bytes": 313150,
+   "bytes": 313234,
    "license": "Open data; attribute the original source"
   },
   {
@@ -126,8 +126,8 @@
    "description": "Delhi wind, northwest-wind share (Delhi and Ludhiana), mixing height, temperature, humidity, rain.",
    "source": "Open-Meteo",
    "cadence": "daily",
-   "rows": 3656,
-   "freshness": "2027-01-04",
+   "rows": 3657,
+   "freshness": "2027-01-05",
    "schema": [
     {
      "column_name": "date",
@@ -170,7 +170,7 @@
      "column_type": "DOUBLE"
     }
    ],
-   "bytes": 573480,
+   "bytes": 573639,
    "license": "Open data; attribute the original source"
   },
   {
@@ -211,7 +211,7 @@
    "source": "Vayu Pramaan",
    "cadence": "daily",
    "rows": null,
-   "freshness": "2027-01-01",
+   "freshness": "2027-01-02",
    "schema": [],
    "bytes": 638,
    "license": "Open data"
@@ -224,9 +224,9 @@
    "source": "Vayu Pramaan",
    "cadence": "daily",
    "rows": null,
-   "freshness": "2027-01-01",
+   "freshness": "2027-01-02",
    "schema": [],
-   "bytes": 20669,
+   "bytes": 21770,
    "license": "Open data"
   },
   {
@@ -237,7 +237,7 @@
    "source": "Vayu Pramaan",
    "cadence": "daily",
    "rows": null,
-   "freshness": "2027-01-01",
+   "freshness": "2027-01-02",
    "schema": [],
    "bytes": 5434,
    "license": "Open data"
