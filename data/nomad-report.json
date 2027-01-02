@@ -1,11 +1,11 @@
 {
  "status": "complete",
  "run_id": "scan",
- "finished": "2027-01-01T07:37:48+00:00",
+ "finished": "2027-01-02T07:04:23+00:00",
  "target_url": "https://vayu-pramaan.vercel.app",
- "commit": "f6683694a67e49d82cb1d9409d648dc65a838bee",
+ "commit": "6219737915f6a5bfed0c7321033bbda09c977667",
  "verdict": "ship",
- "duration_s": 365,
+ "duration_s": 312,
  "stats": {
   "steps": 45,
   "states": 2,
@@ -23,25 +23,24 @@
    "failed": 0
   },
   "llmCalls": 0,
-  "elapsedMs": 328799,
-  "stepP50Ms": 5597,
-  "stepP95Ms": 7494
+  "elapsedMs": 269243,
+  "stepP50Ms": 5425,
+  "stepP95Ms": 5814
  },
  "bugs": [
   {
    "id": "NLE-001",
-   "title": "Failed API request on / after \u201cSearch\u201d",
+   "title": "Failed API request on /",
    "type": "network_failure",
    "severity": "major",
    "status": "unverified",
    "confirmations": "0/3",
-   "foundAtStep": 1,
+   "foundAtStep": 0,
    "url": "https://vayu-pramaan.vercel.app/",
-   "message": "GET /elevation-tiles-prod/terrarium/9/367/211.png failed: net::ERR_ABORTED",
+   "message": "GET /elevation-tiles-prod/terrarium/8/184/104.png failed: net::ERR_ABORTED",
    "steps": [
-    "Open https://vayu-pramaan.vercel.app/",
-    "Click \u201cSearch\u201d",
-    "Observe: GET /elevation-tiles-prod/terrarium/9/367/211.png failed: net::ERR_ABORTED"
+    "Open https://vayu-pramaan.vercel.app",
+    "Observe: GET /elevation-tiles-prod/terrarium/8/184/104.png failed: net::ERR_ABORTED"
    ]
   }
  ],
@@ -415,6 +414,16 @@
    "bugs": 1,
    "duration_s": 365,
    "commit": "f6683694a67e49d82cb1d9409d648dc65a838bee"
+  },
+  {
+   "run_id": "scan",
+   "finished": "2027-01-02T07:04:23+00:00",
+   "verdict": "ship",
+   "steps": 45,
+   "states": 2,
+   "bugs": 1,
+   "duration_s": 312,
+   "commit": "6219737915f6a5bfed0c7321033bbda09c977667"
   }
  ]
 }
